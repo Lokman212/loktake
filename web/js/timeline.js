@@ -2,9 +2,9 @@
 // marqueurs d'annotations, sélection de plage et coupes.
 import { formatTime } from "/shared/format.js";
 
-const STATUS_COLOR = { a_traiter: "#6F8EF5", a_verifier: "#E0B341", valide: "#4FA97A" };
+const STATUS_COLOR = { a_traiter: "#8AA8FF", a_verifier: "#FFB340", valide: "#32D074" };
 // Pastille de légende de chaque piste (couleurs de la charte LokTake).
-const SWATCH = { film: "var(--encre)", visual: "var(--tk-visuel)", captions: "var(--tk-texte)", audio: "var(--tk-audio)", wave: "var(--tk-audio)", ann: "var(--tk-retour)", cut: "var(--tk-coupe)" };
+const SWATCH = { film: "var(--text-2)", visual: "var(--tk-visuel)", captions: "var(--tk-texte)", audio: "var(--tk-audio)", wave: "var(--tk-audio)", ann: "var(--tk-retour)", cut: "var(--tk-coupe)" };
 const H = { ruler: 24, film: 40, clip: 22, wave: 36, ann: 22, cut: 26 };
 
 export class Timeline {
@@ -92,9 +92,11 @@ export class Timeline {
       rows.push({ key: `clips:${k}`, label: name, sub: clips[0].trackKind, sw: kind, h: H.clip, clips });
     }
     if (this.d.peaks?.count) rows.push({ key: "wave", label: "Audio (MP4)", sw: "wave", h: H.wave });
+    // Retours et coupes en tête, sous les images : visibles sans défiler quand la timeline est basse.
     const lanes = this.annotationLanes();
-    rows.push({ key: "ann", label: "Retours", sw: "ann", h: Math.max(28, lanes.n * H.ann + 6), lanes });
-    if (this.d.showCuts) rows.push({ key: "cut", label: this.d.isCutVersion ? "Raccords" : "Coupes", sw: "cut", h: H.cut });
+    const top = [{ key: "ann", label: "Retours", sw: "ann", h: Math.max(28, lanes.n * H.ann + 6), lanes }];
+    if (this.d.showCuts) top.push({ key: "cut", label: this.d.isCutVersion ? "Raccords" : "Coupes", sw: "cut", h: H.cut });
+    rows.splice(this.d.filmstrip ? 2 : 1, 0, ...top);
     return rows;
   }
 
@@ -211,8 +213,8 @@ export class Timeline {
     const steps = [1 / fps, 2 / fps, 5 / fps, 10 / fps, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
     const major = steps.find((s) => s * pps >= 90) ?? 600;
     const minor = major / (major < 1 && major * fps < 10 ? major * fps : 5);
-    g.font = "11px 'DejaVu Sans Mono', Menlo, monospace";
-    g.fillStyle = "#5E6C66"; g.strokeStyle = "#C9C3B3";
+    g.font = "10.5px -apple-system, system-ui, sans-serif";
+    g.fillStyle = "#98989D"; g.strokeStyle = "#48484A";
     const per = Math.round(major / minor);
     const k0 = Math.floor(vl / pps / minor), k1 = Math.ceil((vl + vw) / pps / minor);
     for (let k = k0; k <= k1; k++) {
@@ -228,7 +230,7 @@ export class Timeline {
     const p = this.d.peaks; if (!p?.count) return;
     const pps = this.pps, mid = h / 2;
     const norm = 255 / Math.max(8, p.max ?? (p.max = Math.max(...p.peaks))); // affichage normalisé
-    g.fillStyle = "#4E9DBA";
+    g.fillStyle = "#4FB08E";
     for (let x = 0; x < vw; x++) {
       const ta = (vl + x) / pps, tb = (vl + x + 1) / pps;
       if (ta > this.d.duration) break;
@@ -238,7 +240,7 @@ export class Timeline {
       g.fillRect(x, mid - a, 1, Math.max(1, a * 2));
     }
     for (const rm of this.d.removed) { // son supprimé grisé
-      g.fillStyle = "#EFA9C466";
+      g.fillStyle = "#FF6B8A40";
       g.fillRect(rm.start * pps - vl, 0, (rm.end - rm.start) * pps, h);
     }
   }

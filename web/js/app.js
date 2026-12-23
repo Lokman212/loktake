@@ -10,9 +10,9 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // Statut = un mot + une icône + une couleur (jamais la couleur seule).
 const STATUS_STYLE = {
-  a_traiter: { c: "#3554C7", bg: "#E6ECFF", icon: "◆" },
-  a_verifier: { c: "#8A5D00", bg: "#F6EBCB", icon: "!" },
-  valide: { c: "#1F7A4D", bg: "#DCEFE3", icon: "✓" },
+  a_traiter: { c: "var(--st-traiter)", bg: "var(--st-traiter-bg)", icon: "◆" },
+  a_verifier: { c: "var(--st-verifier)", bg: "var(--st-verifier-bg)", icon: "!" },
+  valide: { c: "var(--st-valide)", bg: "var(--st-valide-bg)", icon: "✓" },
 };
 const statusText = (id) => `${STATUS_STYLE[id]?.icon ?? ""} ${statusLabel(id)}`.trim();
 
@@ -20,7 +20,7 @@ const S = {
   appState: null, project: null, versions: [], version: null, annotations: [], draft: null,
   peaks: null, filmstrip: null,
   time: 0, rate: 1, selection: null, selectedAnnId: null, selectedCut: null,
-  tab: "retours", statusFilter: "open", allVersions: false, previewSkip: true, loop: false,
+  tab: "retours", statusFilter: "open", allVersions: false, previewSkip: true, loop: false, fullscreen: false,
   targetsOff: new Set(), targetsOn: new Set(), job: null,
 };
 
@@ -46,11 +46,17 @@ async function init() {
     $("#screenEmpty").textContent = `Aucun projet trouvé dans : ${S.appState.roots.join(", ")}`;
     return;
   }
-  sel.innerHTML = S.appState.projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
+  sel.innerHTML = S.appState.projects.map((p) => `<option value="${esc(p.id)}" title="${esc(p.path)}">${esc(projectLabel(p))}</option>`).join("");
   const h = parseHash();
   const pid = (h.pid && S.appState.projects.some((p) => p.id === h.pid)) ? h.pid : (lsGet("lt:lastProject") ?? S.appState.projects[0].id);
   await openProject(S.appState.projects.some((p) => p.id === pid) ? pid : S.appState.projects[0].id, h);
   setInterval(pollVersions, 5000);
+}
+
+/** Plusieurs projets portent souvent le même nom de dossier (« Video ») : on affiche alors le dossier parent. */
+function projectLabel(p) {
+  const twins = S.appState.projects.filter((x) => x.name === p.name).length > 1;
+  return (twins && p.path.split("/").filter(Boolean).at(-2)) || p.name;
 }
 
 async function openProject(pid, hint = {}) {
@@ -94,7 +100,7 @@ async function openVersion(vid, { time = 0 } = {}) {
   try {
     await player.load(api.mediaUrl(S.project.id, v), { width: v.media.width, height: v.media.height });
   } catch (e) { toast(e.message, { error: true }); }
-  $("#screen").style.aspectRatio = `${v.media.width} / ${v.media.height}`;
+  $("#screen").style.setProperty("--video", `${v.media.width} / ${v.media.height}`); // cadre du volet étroit
   player.playbackRate = S.rate;
   seek(Number(time) || 0);
   saveSettingsSoon();
@@ -229,16 +235,17 @@ function renderHeaderBadge() {
   const b = $("#versionBadge"), v = S.version;
   if (!v) { b.textContent = ""; b.className = "vbadge"; return; }
   b.className = `vbadge ${v.kind}`;
-  b.textContent = v.kind === "cut" ? `MP4 monté / ${v.file.split("/").pop()}` : `Rendu original / ${v.file}`;
-  b.title = v.file;
+  b.textContent = v.file.split("/").pop();
+  b.title = `${v.kind === "cut" ? "MP4 monté" : "Rendu original"} — ${v.file}`;
+  b.insertAdjacentHTML("afterbegin", `<b class="tag">${v.kind === "cut" ? "Montage" : "Rendu"}</b>`);
 }
 
 function renderHint() {
   const v = S.version;
-  if (!v) { $("#hint").innerHTML = ""; return; }
-  const m = v.media;
-  $("#hint").innerHTML = `${formatTime(m.duration).replace(/\.\d+$/, "")} · ${m.frames} images · ${m.width}×${m.height} · ${m.fps} i/s${m.hasAudio ? " · son" : " · muet"} · lecteur ${player.kind === "hyperframes" ? "HyperFrames" : "natif"}
-    — <b>Espace</b> lecture · <b>←→</b> image par image · <b>I/O</b> plage · <b>↑</b> ajouter un retour`;
+  $("#hint").innerHTML = v ? `<kbd>Espace</kbd> lecture <kbd>←</kbd><kbd>→</kbd> image par image <kbd>I</kbd><kbd>O</kbd> plage <kbd>↑</kbd> ajouter un retour` : "";
+  const m = v?.media;
+  $("#mediaInfo").textContent = m ? `${m.width}×${m.height} · ${m.fps} i/s · ${formatTime(m.duration).replace(/\.\d+$/, "")}${m.hasAudio ? "" : " · muet"}` : "";
+  $("#mediaInfo").title = m ? `${m.frames} images · lecteur ${player.kind === "hyperframes" ? "HyperFrames" : "natif"}` : "";
 }
 
 function renderBanners() {
@@ -312,7 +319,7 @@ function renderSelectionInfo() {
   const s = S.selection;
   const el = $("#selInfo");
   el.classList.toggle("idle", !s);
-  el.textContent = s ? `/ Sélection active  ${formatTime(s.start)} – ${formatTime(s.end)} · ${(s.end - s.start).toFixed(2)} s · ${Math.round((s.end - s.start) * fps())} img` : "Glissez pour sélectionner une plage · double-clic sur une scène";
+  el.textContent = s ? `Sélection  ${formatTime(s.start)} – ${formatTime(s.end)} · ${(s.end - s.start).toFixed(2)} s · ${Math.round((s.end - s.start) * fps())} img` : "Glissez pour sélectionner une plage · double-clic sur une scène";
 }
 function renderScrubSel() {
   const el = $("#scrubSel"), s = S.selection, d = duration();
@@ -356,6 +363,10 @@ function renderComposer() {
   renderComposerTarget();
 }
 
+function closeComposer() {
+  if (!$("#commentInput").value.trim()) $("#composer").classList.remove("open");
+}
+
 async function addAnnotation() {
   const text = $("#commentInput").value.trim();
   if (!text || !S.version) { $("#commentInput").focus(); return; }
@@ -368,6 +379,7 @@ async function addAnnotation() {
     S.selectedAnnId = a.id;
     $("#commentInput").value = "";
     renderAnnotations(); updateTimeline(); renderBanners();
+    document.querySelector(`.ann[data-id="${a.id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     toast(`${a.id} ajouté · ${formatAnnotationTime(a, fps())}`);
   } catch (e) { toast(e.message, { error: true }); }
 }
@@ -383,40 +395,97 @@ function visibleAnnotations() {
       || (a.kind === "range" ? a.start : a.time) - (b.kind === "range" ? b.start : b.time));
 }
 
+/** Retours affichés dans la liste : version courante, ou toutes. */
+function renderFilters(mine) {
+  const scope = S.allVersions ? S.annotations : mine;
+  const count = { open: scope.filter((a) => a.status !== "valide").length, all: scope.length };
+  for (const s of STATUSES) count[s.id] = scope.filter((a) => a.status === s.id).length;
+  document.querySelectorAll("#statusFilter button").forEach((b) => {
+    const on = b.dataset.f === S.statusFilter;
+    b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
+    b.querySelector(".n").textContent = count[b.dataset.f] || "";
+  });
+  $("#reposFilter").classList.toggle("hidden", S.statusFilter !== "repos");
+  const others = S.annotations.length - mine.length;
+  $("#allVersionsRow").classList.toggle("hidden", !others && !S.allVersions);
+  $("#allVersionsRow span").textContent = `Toutes versions${others ? ` (+${others})` : ""}`;
+}
+
+/** Vignette du passage, prise dans la bande d'images déjà chargée pour la timeline. */
+function thumbStyle(a) {
+  const f = S.filmstrip, m = S.version?.media;
+  if (!f || !m || a.versionId !== S.version.id) return "";
+  const i = Math.min(f.count - 1, Math.max(0, Math.floor((a.kind === "range" ? a.start : a.time) / f.step)));
+  return `background-image:url('${esc(f.url)}');background-size:${f.count * 100}% 100%;background-position:${f.count > 1 ? (i / (f.count - 1)) * 100 : 0}% 0`;
+}
+
+/** Scènes visées, de la plus courte à la plus longue : la scène précise passe avant les calques permanents. */
+function sortedTargets(a, length) {
+  return [...(a.targets ?? [])].sort((x, y) => (length.get(x.id) ?? Infinity) - (length.get(y.id) ?? Infinity));
+}
+
+function annotationDetails(a, targets) {
+  const f = a.fps ?? fps();
+  const placeBtn = `<button class="btn small" data-act="place" title="${S.selection ? "Placer sur la plage sélectionnée" : "Placer à l'image du curseur"}">Placer ici</button>`;
+  const sources = [...new Set(targets.map((t) => t.sourceFile).filter(Boolean))];
+  const rows = [
+    targets.length && [targets.length > 1 ? "Scènes" : "Scène", targets.map((t) => esc(t.id)).join(", ")],
+    sources.length && ["Source", sources.map(esc).join("<br>")],
+    ["Image", a.kind === "range" ? `f${frameAt(a.start, f)} – f${Math.max(frameAt(a.start, f), Math.ceil(a.end * f - 1e-6) - 1)}` : `f${frameAt(a.time, f)}`],
+    a.origin && ["Reporté de", `${esc(a.origin.annotationId)} <small>${esc(a.origin.versionFile?.split("/").pop() ?? "")} · correspondance ${esc(a.mapping?.confidence ?? "?")}</small>`],
+    a.carriedTo?.length && ["Reporté vers", a.carriedTo.map((c) => esc(c.annotationId)).join(", ")],
+  ].filter(Boolean);
+  return `${a.needsReposition ? `<div class="ann-warn"><b>! À repositionner</b> ${esc(a.mapping?.reason ?? "Correspondance incertaine.")}
+      <div class="row"><button class="btn small" data-act="confirm">Position OK</button>${placeBtn}</div></div>` : ""}
+    <dl class="ann-details">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+    <div class="ann-actions">
+      <button class="btn small" data-act="edit">Modifier</button>${a.needsReposition ? "" : placeBtn}
+      <button class="btn small quiet" data-act="delete">Supprimer</button>
+    </div>`;
+}
+
 function renderAnnotations() {
   const list = visibleAnnotations();
   const mine = S.annotations.filter((a) => a.versionId === S.version?.id);
   $("#annCount").textContent = mine.filter((a) => a.status !== "valide").length || "";
-  document.querySelectorAll("#statusFilter button").forEach((b) => b.classList.toggle("on", b.dataset.f === S.statusFilter));
+  const todo = mine.filter((a) => a.status === "a_traiter").length;
+  $("#copyCount").textContent = todo ? `${todo} à traiter` : "";
+  renderFilters(mine);
   if (!list.length) {
-    $("#annList").innerHTML = `<li class="ann-empty">${mine.length ? "Aucun retour pour ce filtre." : "Aucun retour sur cette version.<br>Regardez. Repérez. Précisez : placez le curseur ou sélectionnez une plage, puis écrivez votre retour."}</li>`;
+    $("#annList").innerHTML = mine.length
+      ? `<li class="ann-empty"><b>Aucun retour pour ce filtre.</b><button class="link" data-act="show-all">Afficher tous les retours</button></li>`
+      : `<li class="ann-empty"><b>Aucun retour sur cette version.</b>Placez le curseur ou sélectionnez une plage, puis écrivez votre retour.</li>`;
     return;
   }
-  const verFile = (id) => S.versions.find((v) => v.id === id);
+  const length = new Map(clipsForVersion().map((c) => [c.id, c.end - c.start]));
+  const m = S.version?.media;
+  $("#annList").style.setProperty("--ratio", m ? `${m.width} / ${m.height}` : "16 / 9");
+  $("#annList").classList.toggle("portrait", Boolean(m && m.height > m.width));
+  let group = S.version?.id;
   $("#annList").innerHTML = list.map((a) => {
     const other = a.versionId !== S.version?.id;
-    const ov = verFile(a.versionId);
-    const f = a.fps ?? fps();
     const st = STATUS_STYLE[a.status] ?? STATUS_STYLE.a_traiter;
-    const sources = [...new Set((a.targets ?? []).map((t) => t.sourceFile).filter(Boolean))];
-    return `<li class="ann ${a.id === S.selectedAnnId ? "sel" : ""} ${other ? "other" : ""}" data-id="${a.id}">
-      <div class="ann-head">
-        <span class="ann-id">${a.id}</span>
-        <button class="ann-time" data-act="goto" title="Aller au passage">${esc(formatAnnotationTime(a, f))}</button>
-        ${other ? `<span class="ann-ver" title="${esc(a.versionFile)}">${esc(ov ? versionLabel(ov) : a.versionFile)}</span>` : ""}
-        <select class="status-sel" data-act="status" style="--c:${st.c};--cb:${st.bg}" aria-label="Statut">
-          ${STATUSES.map((s) => `<option value="${s.id}" ${s.id === a.status ? "selected" : ""}>${statusText(s.id)}</option>`).join("")}
-        </select>
-      </div>
-      <div class="ann-text" data-role="text">${esc(a.comment)}</div>
-      ${a.targets?.length ? `<div class="ann-meta"><span>${a.targets.length > 1 ? "Scènes" : "Scène"} : ${a.targets.map((t) => esc(t.id)).join(", ")}</span>${sources.length ? `<span class="src" title="${esc(sources.join("\n"))}">Source : ${sources.map(esc).join(", ")}</span>` : ""}</div>` : ""}
-      ${a.needsReposition ? `<div class="ann-warn"><b>! À repositionner</b> — ${esc(a.mapping?.reason ?? "correspondance incertaine")}
-        ${other ? "" : `<div class="row"><button class="btn small" data-act="confirm">Position OK</button><button class="btn small" data-act="place">Placer au curseur${S.selection ? " (sélection)" : ""}</button></div>`}</div>` : ""}
-      ${a.origin ? `<div class="ann-origin">Reporté de ${esc(a.origin.annotationId)} (${esc(a.origin.versionFile ?? "")}) · correspondance ${esc(a.mapping?.confidence ?? "?")}</div>` : ""}
-      ${a.carriedTo?.length ? `<div class="ann-origin">Reporté vers ${a.carriedTo.map((c) => esc(c.annotationId)).join(", ")}</div>` : ""}
-      <div class="ann-actions">
-        ${other ? `<button class="link" data-act="goto">Ouvrir cette version</button>` : `<button class="link" data-act="edit">Modifier</button><button class="link" data-act="place">Placer au curseur${S.selection ? " (sélection)" : ""}</button>`}
-        <button class="link" data-act="delete">Supprimer</button>
+    const sel = a.id === S.selectedAnnId;
+    const targets = sortedTargets(a, length);
+    const thumb = thumbStyle(a);
+    let title = "";
+    if (a.versionId !== group) {
+      group = a.versionId;
+      const ov = S.versions.find((v) => v.id === a.versionId);
+      title = `<li class="ann-group" title="${esc(a.versionFile)}">${esc(ov ? versionLabel(ov) : a.versionFile)}</li>`;
+    }
+    return `${title}<li class="ann ${sel ? "sel" : ""} ${other ? "other" : ""} ${a.status === "valide" ? "done" : ""} ${thumb ? "" : "no-thumb"}" data-id="${a.id}">
+      ${thumb ? `<div class="ann-thumb" style="${thumb}" aria-hidden="true"></div>` : ""}
+      <div class="ann-body">
+        <div class="ann-head">
+          <button class="ann-time" data-act="goto" title="Aller au passage">${a.kind === "range" ? `${formatTime(a.start)} – ${formatTime(a.end)}` : formatTime(a.time)}</button>
+          <select class="status-sel" data-act="status" style="--c:${st.c};--cb:${st.bg}" aria-label="Statut de ${a.id}">
+            ${STATUSES.map((s) => `<option value="${s.id}" ${s.id === a.status ? "selected" : ""}>${statusText(s.id)}</option>`).join("")}
+          </select>
+        </div>
+        <div class="ann-text" data-role="text">${esc(a.comment)}</div>
+        <div class="ann-meta"><span class="ann-id">${a.id}</span>${targets.length ? `<span class="ann-scene">${esc(targets[0].id)}${targets.length > 1 ? ` +${targets.length - 1}` : ""}</span>` : ""}${a.needsReposition && !sel ? `<span class="ann-flag">! À repositionner</span>` : ""}</div>
+        ${other ? `<div class="ann-actions"><button class="btn small" data-act="goto">Ouvrir cette version</button><button class="btn small quiet" data-act="delete">Supprimer</button></div>` : sel ? annotationDetails(a, targets) : ""}
       </div>
     </li>`;
   }).join("");
@@ -450,6 +519,7 @@ async function patchAnnotation(id, patch) {
 }
 
 async function onAnnListClick(e) {
+  if (e.target.closest('[data-act="show-all"]')) { S.statusFilter = "all"; renderAnnotations(); return; }
   const li = e.target.closest(".ann"); if (!li) return;
   const id = li.dataset.id;
   const a = S.annotations.find((x) => x.id === id);
@@ -738,6 +808,7 @@ function bindUi() {
     document.querySelectorAll("#speeds button").forEach((x) => x.classList.toggle("on", x === b));
   };
   $("#fullscreenBtn").onclick = toggleFullscreen;
+  document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) setFullscreen(false); });
   $("#loopBtn").onclick = () => { S.loop = !S.loop; $("#loopBtn").classList.toggle("on", S.loop); $("#loopBtn").setAttribute("aria-pressed", String(S.loop)); if (S.loop && !S.selection) toast("Boucle : sélectionnez une plage à lire en boucle."); };
   const scrub = $("#scrub");
   scrub.addEventListener("pointerdown", (e) => {
@@ -755,7 +826,7 @@ function bindUi() {
   $("#addBtn").onclick = addAnnotation;
   $("#commentInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); addAnnotation(); }
-    if (e.key === "Escape") e.target.blur();
+    if (e.key === "Escape") { e.target.blur(); closeComposer(); }
   });
   $("#targetChips").onclick = (e) => {
     const c = e.target.closest("[data-target]"); if (!c) return;
@@ -765,6 +836,10 @@ function bindUi() {
     set.has(id) ? set.delete(id) : set.add(id);
     renderComposerTarget.last = null; renderComposerTarget();
   };
+  // La saisie se déplie quand on écrit (scènes visées, bouton) et se replie si elle est vide.
+  $("#commentInput").addEventListener("focus", () => { $("#composer").classList.add("open"); $("#composer").scrollIntoView({ block: "nearest" }); });
+  document.addEventListener("click", (e) => { if (e.target.isConnected && !e.target.closest("#composer")) closeComposer(); });
+  $("#reposFilter").onclick = () => { S.statusFilter = "open"; renderAnnotations(); };
   $("#statusFilter").onclick = (e) => { const b = e.target.closest("[data-f]"); if (b) { S.statusFilter = b.dataset.f; renderAnnotations(); } };
   $("#allVersions").onchange = (e) => { S.allVersions = e.target.checked; renderAnnotations(); };
   $("#annList").addEventListener("click", onAnnListClick);
@@ -801,8 +876,9 @@ function onKey(e) {
   else if (k === "End") { e.preventDefault(); seek(lastFrameTime()); }
   else if (k === "i" || k === "I") setSelection({ start: S.time, end: Math.max(S.time + 1 / fps(), S.selection && S.selection.end > S.time ? S.selection.end : S.time + 1 / fps()) });
   else if (k === "o" || k === "O") { const s = S.selection?.start ?? 0; const end = S.time + 1 / fps(); if (end > s) setSelection({ start: s, end }); }
+  else if (k === "Escape" && S.fullscreen) setFullscreen(false);
   else if (k === "Escape") { setSelection(null); S.selectedCut = null; updateTimeline(); }
-  else if (k === "ArrowUp" || k === "Enter" || k === "m" || k === "M") { e.preventDefault(); setTab("retours"); if (!player.paused) player.pause(); $("#commentInput").focus(); }
+  else if (k === "ArrowUp" || k === "Enter" || k === "m" || k === "M") { e.preventDefault(); setFullscreen(false); setTab("retours"); if (!player.paused) player.pause(); $("#commentInput").focus(); }
   else if (k === "f" || k === "F") toggleFullscreen();
   else if (k === "l" || k === "L") $("#loopBtn").click();
   else if (S.tab === "montage" && (k === "s" || k === "S") && !mod) montageOp({ type: "split", t: S.time });
@@ -810,10 +886,30 @@ function onKey(e) {
   else if (S.tab === "montage" && mod && (k === "z" || k === "Z")) { e.preventDefault(); montageOp({ type: e.shiftKey ? "redo" : "undo" }); }
 }
 
-function toggleFullscreen() {
-  if (document.fullscreenElement) document.exitFullscreen();
-  else $("#stage").requestFullscreen?.().catch(() => toast("Plein écran refusé par le navigateur."));
+/**
+ * Le lecteur occupe d'abord toute la page (classe .full), puis on demande le plein écran du navigateur.
+ * Le volet de l'app Claude laisse cette demande sans réponse : la page pleine suffit alors.
+ */
+let fullscreenAsked = false;
+function setFullscreen(on) {
+  if (S.fullscreen === on) return;
+  S.fullscreen = on;
+  const stage = $("#stage"), btn = $("#fullscreenBtn");
+  stage.classList.toggle("full", on);
+  document.body.classList.toggle("has-full", on);
+  for (const el of document.querySelectorAll(".topbar, .side, .timeline-card, .statusbar, #banners")) el.inert = on;
+  btn.setAttribute("aria-label", on ? "Quitter le plein écran" : "Plein écran");
+  btn.title = on ? "Quitter le plein écran (Échap)" : "Plein écran (F)";
+  btn.setAttribute("aria-pressed", String(on));
+  if (!on) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); return; }
+  if (fullscreenAsked || !stage.requestFullscreen) return;
+  fullscreenAsked = true;
+  stage.requestFullscreen()
+    .then(() => { if (!S.fullscreen) return document.exitFullscreen(); })
+    .catch(() => {}) // refusé : on reste en page pleine
+    .finally(() => { fullscreenAsked = false; });
 }
+function toggleFullscreen() { setFullscreen(!S.fullscreen); }
 
 // ====================================================================== divers
 

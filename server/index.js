@@ -18,8 +18,6 @@ const require = createRequire(import.meta.url);
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".json": "application/json", ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".png": "image/png", ".map": "application/json",
   ".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".ttf": "font/ttf" };
-// Polices de la charte LokTake (DejaVu Sans / DejaVu Sans Mono), servies localement.
-const FONTS = new Set(["DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf"]);
 
 // Son par le Mac : ffplay (Homebrew), avance de démarrage pour rester calé sur l'image.
 const FFPLAY = process.env.LOKTAKE_FFPLAY || "ffplay";
@@ -267,10 +265,6 @@ async function serveStatic(pathname, req, res) {
   else if (pathname.startsWith("/vendor/player/")) {
     // Composant officiel <hyperframes-player> (ESM + son chunk).
     file = safeJoin(path.dirname(require.resolve("@hyperframes/player")), pathname.slice(15));
-  } else if (pathname.startsWith("/vendor/fonts/")) {
-    const name = pathname.slice(14);
-    if (!FONTS.has(name)) throw httpError(404, "police introuvable");
-    file = path.join(path.dirname(require.resolve("dejavu-fonts-ttf/package.json")), "ttf", name);
   } else file = safeJoin(path.join(ROOT, "web"), pathname.slice(1));
   try {
     const data = await fs.readFile(file);

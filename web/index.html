@@ -4,8 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>LokTake</title>
-  <meta name="theme-color" content="#172522" />
+  <meta name="theme-color" content="#1c1c1e" />
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
+  <meta name="color-scheme" content="dark" />
   <link rel="stylesheet" href="/styles.css" />
   <script type="module" src="/vendor/player/hyperframes-player.js"></script>
   <script type="module" src="/js/app.js"></script>
@@ -17,104 +18,104 @@
       <span class="brand-name">LokTake</span>
     </a>
     <nav class="crumbs" aria-label="Projet et version">
-      <select id="projectSelect" class="crumb-select" aria-label="Projet"></select>
-      <span class="crumb-sep" aria-hidden="true">/</span>
-      <span class="version-pill"><select id="versionSelect" class="crumb-select" aria-label="Version du rendu"></select></span>
+      <select id="projectSelect" class="popup" aria-label="Projet"></select>
+      <select id="versionSelect" class="popup" aria-label="Version du rendu"></select>
     </nav>
-    <span class="local" title="Tout reste sur cette machine : aucune vidéo n'est envoyée en ligne."><i aria-hidden="true"></i>En local</span>
-    <button id="refreshBtn" class="btn ghost-dark" title="Relire les projets et les rendus">Actualiser</button>
+    <div class="topbar-end">
+      <button id="refreshBtn" class="icon-btn" title="Relire les projets et les rendus" aria-label="Actualiser"><svg class="ico" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M16 10a6 6 0 1 1-1.8-4.3M16.3 3.2v3.3H13"/></svg></button>
+    </div>
   </header>
 
   <main class="layout">
     <section class="viewer" aria-label="Lecteur">
-      <div class="stage" id="stage">
-        <div class="screen-card">
-          <div class="stage-top">
-            <span id="versionBadge" class="vbadge"></span>
-            <span class="spacer"></span>
-            <button id="loopBtn" class="stage-btn" title="Lire la sélection en boucle (L)" aria-pressed="false">Boucle</button>
-            <button id="fullscreenBtn" class="stage-btn" title="Plein écran (F)">Plein écran</button>
-          </div>
-          <div class="screen" id="screen">
-            <div class="screen-empty" id="screenEmpty">Choisissez un projet et une version.</div>
-          </div>
-          <div class="scrub" id="scrub" aria-hidden="true"><div class="scrub-sel" id="scrubSel"></div><div class="scrub-fill" id="scrubFill"></div><div class="scrub-knob" id="scrubKnob"></div></div>
-        </div>
-        <div class="transport">
-          <button class="tbtn play" id="playBtn" title="Lecture / pause (Espace)" aria-label="Lecture / pause"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path id="playIcon" d="M7 4l13 8-13 8z" fill="currentColor"/></svg></button>
-          <div class="steps">
-            <button class="tbtn" data-step="-1s" title="Reculer d'1 s (Maj+←)">−1 s</button>
-            <button class="tbtn" data-step="-1f" title="Image précédente (←)">−1 img</button>
-            <button class="tbtn" data-step="+1f" title="Image suivante (→)">+1 img</button>
-            <button class="tbtn" data-step="+1s" title="Avancer d'1 s (Maj+→)">+1 s</button>
-          </div>
-          <div class="timecode" id="timecode" aria-live="off">00:00.00 · f000</div>
-          <div class="speeds" id="speeds" role="group" aria-label="Vitesse de lecture">
-            <button data-rate="0.5">0,5×</button><button data-rate="1" class="on">1×</button><button data-rate="1.25">1,25×</button><button data-rate="1.5">1,5×</button><button data-rate="2">2×</button>
-          </div>
-        </div>
-        <div class="hint" id="hint"></div>
-      </div>
-
       <div id="banners"></div>
 
-      <div class="panel timeline-card">
+      <div class="stage" id="stage">
+        <div class="stage-top">
+          <span id="versionBadge" class="vbadge"></span>
+          <span id="mediaInfo" class="media-info"></span>
+        </div>
+        <div class="screen" id="screen">
+          <div class="screen-empty" id="screenEmpty">Choisissez un projet et une version.</div>
+        </div>
+        <div class="scrub" id="scrub" aria-hidden="true"><div class="scrub-sel" id="scrubSel"></div><div class="scrub-fill" id="scrubFill"></div><div class="scrub-knob" id="scrubKnob"></div></div>
+        <div class="transport">
+          <div class="timecode" id="timecode" aria-live="off">00:00.00 · f000</div>
+          <div class="steps">
+            <button class="icon-btn" data-step="-1s" title="Reculer d'1 s (Maj+←)" aria-label="Reculer d'1 s"><svg class="ico" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M10 5v10L3 10zM17 5v10l-7-5z"/></svg></button>
+            <button class="icon-btn" data-step="-1f" title="Image précédente (←)" aria-label="Image précédente"><svg class="ico" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M14.5 5v10L7 10zM5 5h1.6v10H5z"/></svg></button>
+            <button class="icon-btn play" id="playBtn" title="Lecture / pause (Espace)" aria-label="Lecture / pause"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path id="playIcon" d="M7 4l13 8-13 8z" fill="currentColor"/></svg></button>
+            <button class="icon-btn" data-step="+1f" title="Image suivante (→)" aria-label="Image suivante"><svg class="ico" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M5.5 5v10L13 10zM13.4 5H15v10h-1.6z"/></svg></button>
+            <button class="icon-btn" data-step="+1s" title="Avancer d'1 s (Maj+→)" aria-label="Avancer d'1 s"><svg class="ico" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M10 5v10l7-5zM3 5v10l7-5z"/></svg></button>
+          </div>
+          <div class="stage-tools">
+            <div class="speeds" id="speeds" role="group" aria-label="Vitesse de lecture">
+              <button data-rate="0.5">0,5×</button><button data-rate="1" class="on">1×</button><button data-rate="1.25">1,25×</button><button data-rate="1.5">1,5×</button><button data-rate="2">2×</button>
+            </div>
+            <button id="loopBtn" class="icon-btn" title="Lire la sélection en boucle (L)" aria-label="Boucle" aria-pressed="false"><svg class="ico" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M4 9V8a3 3 0 0 1 3-3h8M12.5 2.5L15 5l-2.5 2.5M16 11v1a3 3 0 0 1-3 3H5M7.5 12.5L5 15l2.5 2.5"/></svg></button>
+            <button id="fullscreenBtn" class="icon-btn" title="Plein écran (F)" aria-label="Plein écran" aria-pressed="false"><svg class="ico" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M12 3.5h4.5V8M16.5 3.5L11.5 8.5M8 16.5H3.5V12M3.5 16.5L8.5 11.5"/></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="timeline-card">
         <div class="tl-toolbar">
-          <span class="label">Timeline</span>
           <span class="tl-sel" id="selInfo"></span>
-          <span class="spacer"></span>
           <span class="tl-warn" id="tlWarn"></span>
           <div class="zoom" role="group" aria-label="Zoom de la timeline">
-            <button class="mini" id="zoomOut" title="Dézoomer" aria-label="Dézoomer">−</button>
+            <button class="icon-btn" id="zoomOut" title="Dézoomer" aria-label="Dézoomer"><svg class="ico" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M5 10h10"/></svg></button>
             <input type="range" id="zoom" min="0" max="100" value="0" aria-label="Zoom de la timeline" />
-            <button class="mini" id="zoomIn" title="Zoomer" aria-label="Zoomer">+</button>
-            <button class="mini" id="zoomFit" title="Ajuster à la largeur">Ajuster</button>
+            <button class="icon-btn" id="zoomIn" title="Zoomer" aria-label="Zoomer"><svg class="ico" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M5 10h10M10 5v10"/></svg></button>
+            <button class="icon-btn" id="zoomFit" title="Ajuster à la largeur" aria-label="Ajuster à la largeur"><svg class="ico" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M3 5v10M17 5v10M6 10h8M8 7.5L5.8 10 8 12.5M12 7.5l2.2 2.5-2.2 2.5"/></svg></button>
           </div>
         </div>
         <div class="tl" id="timeline"></div>
       </div>
     </section>
 
-    <aside class="side panel" aria-label="Retours et montage">
+    <aside class="side" aria-label="Retours et montage">
       <nav class="tabs" role="tablist">
         <button role="tab" data-tab="retours" class="on" aria-selected="true">Retours <span id="annCount" class="count"></span></button>
         <button role="tab" data-tab="montage" aria-selected="false">Montage MP4 <span id="cutCount" class="count"></span></button>
       </nav>
 
       <div class="tab-panel" id="panel-retours" role="tabpanel">
-        <div class="composer">
+        <div class="composer" id="composer">
           <div class="composer-target">
             <span id="targetLabel" class="target-label"></span>
             <span class="spacer"></span>
             <button class="link" id="clearSel" title="Échap">Instant au curseur</button>
           </div>
-          <div class="chips" id="targetChips"></div>
           <label class="sr-only" for="commentInput">Votre retour</label>
           <textarea id="commentInput" rows="2" placeholder="Quel ajustement sur ce passage ?"></textarea>
+          <div class="chips" id="targetChips"></div>
           <div class="composer-foot">
             <span class="composer-help" title="Maj+Entrée pour aller à la ligne">Entrée ↵ pour ajouter</span>
-            <button class="btn ink" id="addBtn">+ Ajouter un retour</button>
+            <button class="btn" id="addBtn">Ajouter</button>
           </div>
         </div>
         <div class="filters">
           <div class="seg" id="statusFilter" role="group" aria-label="Filtrer par statut">
-            <button data-f="open" class="on">Ouverts</button><button data-f="a_traiter">À traiter</button><button data-f="a_verifier">À vérifier</button><button data-f="valide">Validés</button><button data-f="all">Tous</button>
+            <button data-f="open" class="on">Ouverts <span class="n"></span></button><button data-f="a_traiter">À traiter <span class="n"></span></button><button data-f="a_verifier">À vérifier <span class="n"></span></button><button data-f="valide">Validés <span class="n"></span></button><button data-f="all">Tous <span class="n"></span></button>
           </div>
-          <label class="check"><input type="checkbox" id="allVersions" /> Toutes versions</label>
+          <button class="repos-filter hidden" id="reposFilter" title="Revenir aux retours ouverts">! À repositionner <span aria-hidden="true">✕</span></button>
+          <label class="check hidden" id="allVersionsRow"><input type="checkbox" id="allVersions" /> <span>Toutes versions</span></label>
         </div>
         <ul class="ann-list" id="annList"></ul>
       </div>
 
       <div class="tab-panel hidden" id="panel-montage" role="tabpanel"></div>
       <div class="export-bar">
-        <button class="btn primary big" id="copyClaude">Copier pour Claude</button>
-        <div class="export-note">
-          <span>À coller dans Claude Code.<small>Le code source reste inchangé dans l'atelier.</small></span>
-          <button class="link" id="exportJson" title="Toutes les annotations, toutes versions">Exporter en JSON</button>
-        </div>
+        <button class="btn primary" id="copyClaude" title="À coller dans Claude Code. Le code source reste inchangé dans l'atelier."><svg class="ico" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M7 4.5H4.5v12.5h11V4.5H13M7.5 3h5v3h-5z"/></svg>Copier pour Claude <span class="todo" id="copyCount"></span></button>
+        <button class="btn" id="exportJson" title="Exporter en JSON : toutes les annotations, toutes versions" aria-label="Exporter en JSON"><svg class="ico" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M10 12V3M6.8 6L10 2.8 13.2 6M5.5 9H4.5v8h11V9h-1"/></svg>JSON</button>
       </div>
     </aside>
   </main>
+
+  <footer class="statusbar">
+    <span class="local" title="Tout reste sur cette machine : aucune vidéo n'est envoyée en ligne."><i aria-hidden="true"></i>En local</span>
+    <span class="hint" id="hint"></span>
+  </footer>
 
   <div id="toasts" aria-live="polite"></div>
   <dialog id="dialog"></dialog>

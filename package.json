@@ -25,7 +25,6 @@
   },
   "dependencies": {
     "@hyperframes/player": "0.8.229",
-    "dejavu-fonts-ttf": "2.37.3",
     "hyperframes": "0.8.229"
   },
   "allowScripts": {

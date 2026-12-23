@@ -81,16 +81,19 @@ test/                   tests unitaires + d'intégration (npm test) et parcours 
 **LokTake** — *Lok* : la signature de Lokman ; *Take* : la prise, la version vidéo ; le signe :
 deux crochets encadrent une plage, le losange marque l'instant. « Le bon retour. À la bonne image. »
 
+L'interface suit les codes des logiciels de montage (Final Cut Pro, Premiere Pro) : une fenêtre sombre et
+neutre qui laisse la couleur à la vidéo, des panneaux accolés séparés par des filets, un inspecteur à droite,
+la timeline sous l'image. Dans un volet étroit, l'ordre est vidéo, timeline, retours.
+
 | Rôle | Couleur |
 |---|---|
-| Encre — texte et lecteur | `#172522` |
-| Ivoire — fond de travail | `#F5F2E9` |
-| Pervenche — action et sélection | `#8AA8FF` |
-| Craie — panneaux | `#FFFEFA` |
-| Sauge — texte secondaire | `#5E6C66` |
+| Visionneuse | `#000000` |
+| Fenêtre / panneaux | `#1C1C1E` / `#242426` |
+| Texte / texte secondaire | `#F5F5F7` / `#A1A1A6` |
+| Pervenche — sélection, temps, logo | `#8AA8FF` |
+| Action principale | `#4A6CF0` |
 
-Typographies : **DejaVu Sans** (interface) et **DejaVu Sans Mono** (temps, versions, images),
-servies localement depuis le paquet `dejavu-fonts-ttf`. Grille de 8 px, rayons de 8 px ; les
+Typographie : la police du système (SF Pro sur Mac), chiffres à chasse fixe pour les temps. Les
 statuts ont toujours un mot et une icône (◆ À traiter, ! À vérifier, ✓ Validé).
 Fichiers du logo dans `web/assets/` : signe et logotype en versions claire, sombre et monochrome,
 favicon simplifié 16 px.
@@ -141,7 +144,8 @@ avec la CLI 0.8.229 (et sur un projet témoin généré).
 
 **Lecteur**
 - Sélecteur de projet et de version (rendus HyperFrames et MP4 montés séparés).
-- Grande prévisualisation sur fond noir, **plein écran** (bouton ou `F`).
+- Grande prévisualisation sur fond noir, **plein écran** (bouton ou `F`, `Échap` pour quitter). Dans le volet
+  de l'app Claude, qui n'accorde pas le plein écran du Mac, le lecteur occupe tout le volet.
 - Lecture/pause, ±1 image, ±1 s, vitesses 0,5× à 2×, temps `mm:ss.cc · f###`.
 - Boucle sur la sélection (`L`).
 
@@ -197,7 +201,7 @@ bandeau, onglet, fiche `.loktake.json`, texte pour Claude). Le texte pour Claude
 - Après un nouveau rendu HyperFrames, un bandeau propose « Reporter ici » : la copie suit la scène
   ciblée si elle existe encore (décalage pris en compte). La correspondance n'est jamais certaine
   (le code a changé) : chaque copie est marquée **à repositionner** jusqu'à « Position OK » ou
-  « Placer au curseur ». Les retours « à traiter » passent « à vérifier ».
+  « Placer ici ». Les retours « à traiter » passent « à vérifier ».
 - Un rendu réécrit sous le même nom devient une nouvelle version ; l'ancienne est marquée
   « fichier remplacé » et ses annotations restent lisibles.
 
