@@ -139,9 +139,6 @@ Une annotation reportée porte en plus `origin` (annotation et version d'origine
 
 ## Fonctions opérationnelles
 
-Toutes vérifiées par `npm run e2e` dans un vrai Chromium, sur un projet HyperFrames réel rendu
-avec la CLI 0.8.229 (et sur un projet témoin généré).
-
 **Lecteur**
 - Sélecteur de projet et de version (rendus HyperFrames et MP4 montés séparés).
 - Grande prévisualisation sur fond noir, **plein écran** (bouton ou `F`, `Échap` pour quitter). Dans le volet
@@ -165,6 +162,26 @@ avec la CLI 0.8.229 (et sur un projet témoin généré).
   une annotation d'une autre version ouvre cette version.
 - Modifier le texte, replacer au curseur, supprimer (avec « Annuler »).
 - Sauvegarde immédiate sur disque, rechargement au redémarrage, reprise à la dernière position.
+
+**Comparaison avant / après** (bouton près du plein écran, `C`, ou « Comparer » sur un retour)
+- Deux versions **côte à côte**, ou **en alternance** dans le même cadre (`A`) ; l'autre version se choisit
+  au-dessus de son image. Lecture, pause, vitesse et déplacements sont communs ; le son est celui de la version ouverte.
+- Calage **scène par scène** : si une scène a été décalée, c'est la même scène qui s'affiche des deux côtés. Un
+  passage ajouté, allongé ou coupé est signalé et l'autre image attend. Le calage est exact entre un montage et son
+  rendu d'origine, marqué « incertain » quand les scènes ne sont pas connues avec certitude.
+- Sous les images, le retour en cours de vérification : **Valider** (passe au suivant) ou **À reprendre**.
+- Les deux fichiers doivent exister : donner un nouveau nom à chaque rendu (v02, v03…).
+
+**Endroit pointé dans l'image**
+- « Pointer dans l'image » (`P`) : cliquer un point ou tracer un cadre sur la vidéo, puis écrire le retour.
+- Claude reçoit la position en pixels et une capture de l'image avec le repère dessiné
+  (`.loktake/cache/captures/`). Le repère suit le retour d'une version à l'autre.
+
+**Réponses de Claude**
+- Le texte copié se termine par une commande que Claude lance après le rendu :
+  `node bin/loktake.js PROJET --repondre LT-004 "Titre décalé de 40 px à gauche" --repondre LT-005 "…"`.
+- La phrase s'affiche sous le retour, qui passe « à vérifier ». La page ouverte se met à jour en quelques secondes.
+- Un retour « à reprendre » est renvoyé à Claude avec sa réponse précédente.
 
 **Export**
 - **Copier pour Claude** : texte Markdown avec chemin du projet, version, demandes *à traiter*
@@ -214,9 +231,12 @@ bandeau, onglet, fiche `.loktake.json`, texte pour Claude). Le texte pour Claude
 | Maj + ← / → | −1 s / +1 s |
 | Début / Fin | début / dernière image |
 | I / O | début / fin de plage au curseur |
-| Échap | effacer la sélection |
+| Échap | annuler le pointage, quitter le plein écran, puis la comparaison, puis effacer la sélection |
 | ↑, Entrée ou M | écrire un retour (met en pause) |
 | Entrée (dans le champ) | ajouter le retour (Maj+Entrée : retour à la ligne) |
+| P | pointer un endroit de l'image |
+| C | comparer deux versions |
+| A *(comparaison)* | alterner avant / après |
 | F | plein écran |
 | L | boucle sur la sélection |
 | S *(onglet Montage)* | scinder au curseur |
@@ -233,7 +253,7 @@ npm test
 npm run e2e -- /chemin/vers/un-projet-hyperframes
 ```
 
-`npm test` : logique des temps et des coupes, export pour Claude, et deux coupes réelles ffmpeg
+`npm test` : logique des temps, des coupes et de la comparaison, export pour Claude, réponses, et deux coupes réelles ffmpeg
 (exactitude à l'image, source intacte, détection d'un vrai saut audio, pas de fausse alerte).
 `npm run e2e` : parcours complet dans Chromium (Playwright) — ouvrir, lire, annoter, fermer,
 redémarrer le serveur, rouvrir, cliquer pour revenir au passage, copier pour Claude, exporter,
@@ -243,9 +263,8 @@ projet témoin est généré. `--shots DOSSIER` enregistre des captures.
 
 ## Limites restantes
 
-- **Pas encore essayé sur ton projet réel** : il n'était pas accessible depuis la session cloud.
-  Tout a été vérifié sur un vrai projet HyperFrames 0.8.229 (exemple « warm-grain » + piste audio,
-  rendus v01/v02 avec la CLI) et sur un projet témoin.
+- **Comparaison** : à l'arrêt, l'image est exacte ; en lecture, l'autre version peut s'écarter d'une image ou deux,
+  un peu plus juste après un saut de scène. Les scènes sont reconnues par leur `id` : une scène renommée compte comme nouvelle.
 - **Scènes** : ce sont les clips que `hyperframes timeline --json` expose (premier niveau, et les
   enfants s'il y en a). Les éléments internes d'une sous-composition ne sont pas détaillés si la CLI
   ne les liste pas. Pour un rendu antérieur à la dernière modification du code, la correspondance est
@@ -259,8 +278,8 @@ projet témoin est généré. `--shots DOSSIER` enregistre des captures.
 - **Analyse des effets** : déduite des instants de la timeline, pas de l'analyse des images ;
   elle signale les risques (animation en cours, transition, musique) sans les mesurer visuellement.
   Les images de raccord sont là pour juger à l'œil.
-- **Transmission** : par copier-coller uniquement (pas d'intégration directe à Claude Code). Le
-  bouton « Envoyer au monteur » de la capture de référence n'a pas été repris.
+- **Transmission** : les retours partent par copier-coller ; les réponses reviennent par `--repondre`, si Claude
+  lance la commande (c'est une consigne, pas un automatisme garanti).
 - **Formats** : ceux que le navigateur lit (MP4 H.264, WebM ; un `.mov` ProRes ne se lira pas).
 - Forme d'onde et vignettes sont calculées à la première ouverture d'une version (quelques secondes
   pour un long film), puis mises en cache.

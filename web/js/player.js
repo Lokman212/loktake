@@ -74,6 +74,8 @@ export class Player extends EventTarget {
   get ready() { return Boolean(this.el) && this._loaded; }
   get paused() { return this.el ? this.el.paused : true; }
   get currentTime() { return this.el ? this.el.currentTime : 0; }
+  /** Horloge de la vidéo elle-même : en lecture, le composant annonce un temps en retard de quelques images. */
+  get mediaTime() { return (this.el?.shadowRoot?.querySelector("video") ?? this.el)?.currentTime ?? 0; }
   get duration() { return this.el ? this.el.duration : 0; }
   play() { const p = this.el?.play(); if (p?.catch) p.catch(() => {}); }
   pause() { this.el?.pause(); }

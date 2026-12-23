@@ -2,8 +2,10 @@
 import { api } from "./api.js";
 import { Player } from "./player.js";
 import { Timeline } from "./timeline.js";
+import { Reference } from "./compare.js";
+import { SpotLayer } from "./spot.js";
 import { formatTime, formatTimecode, formatAnnotationTime, frameAt, STATUSES, statusLabel } from "/shared/format.js";
-import { clipsAt, removedAt, keptSegments, removedTotal, baseToCut } from "/shared/timemap.js";
+import { clipsAt, removedAt, keptSegments, removedTotal, baseToCut, buildAligner, firstFrame } from "/shared/timemap.js";
 import { buildClaudeText } from "/shared/claude-export.js";
 
 const $ = (s) => document.querySelector(s);
@@ -22,9 +24,20 @@ const S = {
   time: 0, rate: 1, selection: null, selectedAnnId: null, selectedCut: null,
   tab: "retours", statusFilter: "open", allVersions: false, previewSkip: true, loop: false, fullscreen: false,
   targetsOff: new Set(), targetsOn: new Set(), job: null,
+  compare: null, // { ref: version comparée, align, state } quand deux versions sont affichées
+  cmpMode: lsGet("lt:cmpMode") === "alterner" ? "alterner" : "cote", cmpSide: "avant",
+  spot: null, pointing: false, // endroit de l'image pointé pour le retour en cours de saisie
 };
 
-const player = new Player($("#screen"));
+const player = new Player($("#mainMedia"));
+const reference = new Reference($("#refMedia"), {
+  onError: () => { toast("La version à comparer ne peut pas être lue.", { error: true }); closeCompare(); },
+});
+const mainSpot = new SpotLayer($("#mainMedia"), {
+  onStart: () => { if (!player.paused) player.pause(); },
+  onSpot: (s) => { S.spot = { ...s, t: S.time }; setPointing(false); renderSpots(); setTab("retours"); $("#commentInput").focus({ preventScroll: S.fullscreen }); },
+});
+const refSpot = new SpotLayer($("#refMedia"));
 const timeline = new Timeline($("#timeline"), {
   onSeek: (t) => seek(t),
   onScrub: (t) => seek(t),
@@ -68,12 +81,12 @@ async function openProject(pid, hint = {}) {
   S.versions = data.versions;
   S.annotations = await api.annotations(pid);
   renderVersionSelect();
-  const usable = S.versions.filter((v) => !v.missing && v.media);
+  const playable = S.versions.filter(usable);
   // Un rendu apparu depuis la dernière session (ex. produit par Claude) est ouvert en priorité.
   const known = S.settings.knownVersionIds ? new Set(S.settings.knownVersionIds) : null;
-  const newest = known && usable.filter((v) => v.kind === "render" && !known.has(v.id)).at(-1);
-  const vid = [hint.vid, newest?.id, S.settings.lastVersionId].find((id) => id && usable.some((v) => v.id === id))
-    ?? usable.filter((v) => v.kind === "render").at(-1)?.id ?? usable.at(-1)?.id;
+  const newest = known && playable.filter((v) => v.kind === "render" && !known.has(v.id)).at(-1);
+  const vid = [hint.vid, newest?.id, S.settings.lastVersionId].find((id) => id && playable.some((v) => v.id === id))
+    ?? playable.filter((v) => v.kind === "render").at(-1)?.id ?? playable.at(-1)?.id;
   if (vid) {
     await openVersion(vid, { time: hint.t ?? (vid === S.settings.lastVersionId ? S.settings.lastTime : 0) });
     if (newest && vid === newest.id && !hint.vid) toast(`Nouveau rendu ouvert : ${newest.file}`);
@@ -92,15 +105,17 @@ async function openVersion(vid, { time = 0 } = {}) {
   if (!v) return;
   S.version = v;
   S.selection = null; S.selectedAnnId = null; S.selectedCut = null; S.targetsOff.clear(); S.targetsOn.clear();
-  S.peaks = null; S.filmstrip = null; S.draft = null;
+  S.peaks = null; S.filmstrip = null; S.draft = null; S.spot = null; setPointing(false);
   $("#versionSelect").value = vid;
+  if (S.compare) { const ref = defaultReference(); ref ? openCompare(ref) : closeCompare(); }
   $("#screenEmpty")?.remove();
   writeHash();
   renderAll();
   try {
     await player.load(api.mediaUrl(S.project.id, v), { width: v.media.width, height: v.media.height });
   } catch (e) { toast(e.message, { error: true }); }
-  $("#screen").style.setProperty("--video", `${v.media.width} / ${v.media.height}`); // cadre du volet étroit
+  $("#screen").style.setProperty("--ar", v.media.width / v.media.height); // cadre du volet étroit
+  mainSpot.setRatio(v.media.width / v.media.height);
   player.playbackRate = S.rate;
   seek(Number(time) || 0);
   saveSettingsSoon();
@@ -128,9 +143,27 @@ async function pollVersions() {
     const changed = JSON.stringify(data.versions.map((v) => [v.id, v.missing])) !== JSON.stringify(S.versions.map((v) => [v.id, v.missing]));
     S.versions = data.versions;
     if (S.version) S.version = S.versions.find((v) => v.id === S.version.id) ?? S.version;
-    if (changed) { renderVersionSelect(); renderBanners(); }
+    if (changed) {
+      renderVersionSelect(); renderBanners(); renderCompare();
+      if (S.compare && S.versions.find((v) => v.id === S.compare.ref.id)?.missing) { closeCompare(); toast("Le fichier de la version comparée n'existe plus."); }
+    }
+    await pollReplies();
     for (const v of fresh) toast(`Nouvelle version détectée : ${v.file}`, { action: "Ouvrir", onAction: () => openVersion(v.id) });
   } catch { /* serveur arrêté : on réessaie plus tard */ }
+}
+
+/** Réponses de Claude arrivées pendant que la page est ouverte. */
+async function pollReplies() {
+  if (document.querySelector('.ann-text[contenteditable="true"]') || document.activeElement?.closest?.(".ann")) return; // saisie en cours
+  const pid = S.project.id, before = S.annotations;
+  const next = await api.annotations(pid);
+  if (S.project.id !== pid || S.annotations !== before) return; // modifié entre-temps : prochain passage
+  if (JSON.stringify(next) === JSON.stringify(before)) return;
+  const seen = new Map(before.map((a) => [a.id, a.reply?.at]));
+  const fresh = next.filter((a) => a.reply && !a.origin && a.reply.at !== seen.get(a.id));
+  S.annotations = next;
+  renderAnnotations(); updateTimeline(); renderBanners(); renderVerdict();
+  if (fresh.length) toast(`Claude a répondu à ${fresh.length > 1 ? `${fresh.length} retours` : fresh[0].id}`, { action: "Voir", onAction: () => { S.statusFilter = "a_verifier"; focusAnnotation(fresh[0].id); } });
 }
 
 // ====================================================================== lecture
@@ -147,6 +180,7 @@ function seek(t) {
   S.time = snapped;
   player.seek(snapped + 0.5 / f); // milieu de l'image : affichage exact de l'image visée
   renderTime();
+  if (S.compare && player.paused) syncCompare(false);
 }
 function stepFrames(n) { if (!player.paused) player.pause(); seek(S.time + n / fps()); }
 function togglePlay() {
@@ -188,6 +222,7 @@ function tick() {
     $("#playIcon").setAttribute("d", playing ? "M6 4h4v16H6zM14 4h4v16h-4z" : "M7 4l13 8-13 8z");
     wasPlaying = playing;
   }
+  if (S.compare) syncCompare(playing); // après la mise à jour de S.time : un retard d'une image se verrait
 }
 
 function jumpTo(t) {
@@ -203,6 +238,7 @@ function renderTime(follow = false) {
   $("#scrubFill").style.width = `${pct}%`;
   $("#scrubKnob").style.left = `${pct}%`;
   timeline.setTime(t, follow);
+  renderSpots();
   if (player.paused) renderComposerTarget();
 }
 
@@ -210,7 +246,7 @@ function renderTime(follow = false) {
 
 function renderAll() {
   renderHeaderBadge(); renderHint(); renderBanners(); updateTimeline(); renderSelectionInfo();
-  renderComposer(); renderAnnotations(); renderMontage(); renderScrubSel(); renderTime();
+  renderComposer(); renderAnnotations(); renderMontage(); renderScrubSel(); renderCompare(); renderTime();
 }
 
 function versionLabel(v) {
@@ -242,7 +278,7 @@ function renderHeaderBadge() {
 
 function renderHint() {
   const v = S.version;
-  $("#hint").innerHTML = v ? `<kbd>Espace</kbd> lecture <kbd>←</kbd><kbd>→</kbd> image par image <kbd>I</kbd><kbd>O</kbd> plage <kbd>↑</kbd> ajouter un retour` : "";
+  $("#hint").innerHTML = v ? `<kbd>Espace</kbd> lecture <kbd>←</kbd><kbd>→</kbd> image par image <kbd>I</kbd><kbd>O</kbd> plage <kbd>↑</kbd> ajouter un retour <kbd>P</kbd> pointer ${S.compare ? "<kbd>A</kbd> avant / après" : "<kbd>C</kbd> comparer"}` : "";
   const m = v?.media;
   $("#mediaInfo").textContent = m ? `${m.width}×${m.height} · ${m.fps} i/s · ${formatTime(m.duration).replace(/\.\d+$/, "")}${m.hasAudio ? "" : " · muet"}` : "";
   $("#mediaInfo").title = m ? `${m.frames} images · lecteur ${player.kind === "hyperframes" ? "HyperFrames" : "natif"}` : "";
@@ -250,6 +286,7 @@ function renderHint() {
 
 function renderBanners() {
   const v = S.version, out = [];
+  if ((S.appState?.api ?? 1) < 2) out.push(banner("warn", "LokTake a été mis à jour. <b>Redémarrez-le</b> pour enregistrer les endroits pointés et recevoir les réponses de Claude."));
   if (v) {
     if (v.missing) out.push(banner("danger", "Le fichier de cette version n'existe plus (remplacé ou supprimé). Ses annotations restent consultables."));
     if (v.kind === "cut") {
@@ -258,7 +295,8 @@ function renderBanners() {
         base ? `<button class="btn small" data-act="open-base">Voir l'original</button>` : ""));
     }
     const cand = carryCandidate();
-    if (cand) out.push(banner("info", `${cand.list.length} retour(s) ouvert(s) sur <code>${esc(cand.from.file)}</code> ne sont pas encore reportés sur cette version.`,
+    const answered = cand?.list.filter((a) => a.reply).length;
+    if (cand) out.push(banner("info", `${answered ? `<b>Claude a répondu à ${answered} retour(s).</b> ` : ""}${cand.list.length} retour(s) ouvert(s) sur <code>${esc(cand.from.file)}</code> ne sont pas encore reportés sur cette version.`,
       `<button class="btn small primary" data-act="carry">Reporter ici</button>`));
     const repos = S.annotations.filter((a) => a.versionId === v.id && a.needsReposition).length;
     if (repos) out.push(banner("warn", `${repos} annotation(s) <b>à repositionner</b> : leur correspondance avec cette version n'est pas certaine.`,
@@ -347,7 +385,7 @@ function renderComposerTarget() {
   el.className = `target-label ${t.kind === "range" ? "range" : ""}`;
   el.textContent = t.kind === "range" ? `${formatTime(t.start)} – ${formatTime(t.end)}` : formatTimecode(t.time, fps());
   el.title = t.kind === "range" ? "Le retour portera sur la plage sélectionnée" : "Le retour portera sur l'image au curseur";
-  $("#clearSel").style.visibility = S.selection ? "visible" : "hidden";
+  $("#clearSel").classList.toggle("hidden", !S.selection);
   const clips = currentTargets();
   const key = clips.map((c) => c.id).join("|");
   if (key !== renderComposerTarget.last) {
@@ -359,7 +397,7 @@ function renderComposerTarget() {
 }
 function renderComposer() {
   const ok = Boolean(S.version) && !S.version.missing;
-  $("#commentInput").disabled = !ok; $("#addBtn").disabled = !ok;
+  $("#commentInput").disabled = !ok; $("#addBtn").disabled = !ok; $("#spotBtn").disabled = !ok;
   renderComposerTarget();
 }
 
@@ -374,11 +412,11 @@ async function addAnnotation() {
   const targets = currentTargets().filter(isTargetOn)
     .map((c) => ({ id: c.id, sourceFile: c.sourceFile, trackKind: c.trackKind, auto: true }));
   try {
-    const a = await api.createAnnotation(S.project.id, { versionId: S.version.id, ...target, comment: text, status: "a_traiter", targets });
+    const a = await api.createAnnotation(S.project.id, { versionId: S.version.id, ...target, comment: text, status: "a_traiter", targets, ...(S.spot ? { spot: S.spot } : {}) });
     S.annotations.push(a);
-    S.selectedAnnId = a.id;
+    S.selectedAnnId = a.id; S.spot = null;
     $("#commentInput").value = "";
-    renderAnnotations(); updateTimeline(); renderBanners();
+    renderAnnotations(); updateTimeline(); renderBanners(); renderSpots(); renderVerdict();
     document.querySelector(`.ann[data-id="${a.id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     toast(`${a.id} ajouté · ${formatAnnotationTime(a, fps())}`);
   } catch (e) { toast(e.message, { error: true }); }
@@ -439,7 +477,9 @@ function annotationDetails(a, targets) {
       <div class="row"><button class="btn small" data-act="confirm">Position OK</button>${placeBtn}</div></div>` : ""}
     <dl class="ann-details">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
     <div class="ann-actions">
+      ${defaultReference(a) ? `<button class="btn small" data-act="compare" title="Voir ce passage dans les deux versions">Comparer</button>` : ""}
       <button class="btn small" data-act="edit">Modifier</button>${a.needsReposition ? "" : placeBtn}
+      ${a.spot ? `<button class="btn small" data-act="unspot" title="Le retour ne désignera plus un endroit de l'image">Retirer le repère</button>` : ""}
       <button class="btn small quiet" data-act="delete">Supprimer</button>
     </div>`;
 }
@@ -484,7 +524,8 @@ function renderAnnotations() {
           </select>
         </div>
         <div class="ann-text" data-role="text">${esc(a.comment)}</div>
-        <div class="ann-meta"><span class="ann-id">${a.id}</span>${targets.length ? `<span class="ann-scene">${esc(targets[0].id)}${targets.length > 1 ? ` +${targets.length - 1}` : ""}</span>` : ""}${a.needsReposition && !sel ? `<span class="ann-flag">! À repositionner</span>` : ""}</div>
+        ${a.reply ? `<div class="ann-reply"><b>Claude</b> ${esc(a.reply.text)}</div>` : ""}
+        <div class="ann-meta"><span class="ann-id">${a.id}</span>${a.spot ? `<span title="Un endroit de l'image est pointé">⌖ ${a.spot.w ? "Cadre" : "Point"}</span>` : ""}${targets.length ? `<span class="ann-scene">${esc(targets[0].id)}${targets.length > 1 ? ` +${targets.length - 1}` : ""}</span>` : ""}${a.needsReposition && !sel ? `<span class="ann-flag">! À repositionner</span>` : ""}</div>
         ${other ? `<div class="ann-actions"><button class="btn small" data-act="goto">Ouvrir cette version</button><button class="btn small quiet" data-act="delete">Supprimer</button></div>` : sel ? annotationDetails(a, targets) : ""}
       </div>
     </li>`;
@@ -502,10 +543,10 @@ async function focusAnnotation(id, { scroll = true } = {}) {
   }
   S.selectedAnnId = id;
   if (!player.paused) player.pause();
-  if (a.kind === "range") { setSelection({ start: a.start, end: a.end }); seek(a.start); }
+  if (a.kind === "range") { setSelection({ start: a.start, end: a.end }); seek(firstFrame(a.start, fps())); }
   else { setSelection(null); seek(a.time); }
   setTab("retours");
-  renderAnnotations(); updateTimeline();
+  renderAnnotations(); updateTimeline(); renderVerdict(); renderSpots();
   if (scroll) document.querySelector(`.ann[data-id="${id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
@@ -513,7 +554,7 @@ async function patchAnnotation(id, patch) {
   try {
     const a = await api.updateAnnotation(S.project.id, id, patch);
     S.annotations = S.annotations.map((x) => (x.id === id ? a : x));
-    renderAnnotations(); updateTimeline(); renderBanners();
+    renderAnnotations(); updateTimeline(); renderBanners(); renderVerdict(); renderSpots();
     return a;
   } catch (e) { toast(e.message, { error: true }); }
 }
@@ -529,7 +570,8 @@ async function onAnnListClick(e) {
     try {
       const removed = await api.deleteAnnotation(S.project.id, id);
       S.annotations = S.annotations.filter((x) => x.id !== id);
-      renderAnnotations(); updateTimeline(); renderBanners();
+      if (S.selectedAnnId === id) S.selectedAnnId = null;
+      renderAnnotations(); updateTimeline(); renderBanners(); renderVerdict(); renderSpots();
       toast(`${id} supprimé`, { action: "Annuler", onAction: async () => {
         const back = await api.restoreAnnotation(S.project.id, removed);
         S.annotations.push(back); renderAnnotations(); updateTimeline();
@@ -538,12 +580,14 @@ async function onAnnListClick(e) {
     return;
   }
   if (act === "edit") return editComment(li, a);
+  if (act === "unspot") return patchAnnotation(id, { spot: null });
+  if (act === "compare") { await focusAnnotation(id, { scroll: false }); openCompare(defaultReference(a)); $("#stage").scrollIntoView({ block: "nearest", behavior: "smooth" }); return; }
   if (act === "confirm") return patchAnnotation(id, { needsReposition: false });
   if (act === "place") {
     const t = currentTarget();
     const targets = currentTargets().filter(isTargetOn).map((c) => ({ id: c.id, sourceFile: c.sourceFile, trackKind: c.trackKind, auto: true }));
     const keepManual = a.targets?.some((x) => !x.auto);
-    return patchAnnotation(id, { ...t, ...(keepManual ? {} : { targets }), needsReposition: false });
+    return patchAnnotation(id, { ...t, ...(keepManual ? {} : { targets }), ...(a.spot ? { spot: { ...a.spot, t: S.time } } : {}), needsReposition: false });
   }
   if (e.target.closest('[data-role="text"][contenteditable="true"]')) return;
   focusAnnotation(id, { scroll: false });
@@ -578,19 +622,192 @@ async function carryFromPrevious() {
   } catch (e) { toast(e.message, { error: true }); }
 }
 
+// ====================================================================== comparaison avant / après
+
+const usable = (v) => Boolean(v && !v.missing && v.media);
+
+/** Version à comparer par défaut : celle d'où vient le retour, l'original d'un montage, sinon le rendu précédent. */
+function defaultReference(a = S.annotations.find((x) => x.id === S.selectedAnnId)) {
+  const v = S.version;
+  if (!v) return null;
+  const find = (id) => S.versions.find((x) => x.id === id && x.id !== v.id && usable(x));
+  const renders = S.versions.filter((x) => x.kind === "render" && usable(x));
+  const i = renders.findIndex((x) => x.id === v.id);
+  return (a?.versionId === v.id && find(a.origin?.versionId)) || find(v.derivedFrom)
+    || (i >= 0 ? renders[i - 1] ?? renders[i + 1] : renders.at(-1)) || null;
+}
+
+function openCompare(ref) {
+  if (!ref) { toast("Il faut deux rendus présents sur le disque pour comparer. Donnez un nouveau nom à chaque rendu (v02, v03…)."); return; }
+  S.compare = { ref, align: buildAligner(S.version, ref), key: "" };
+  reference.open(api.mediaUrl(S.project.id, ref), ref.media.fps);
+  refSpot.setRatio(ref.media.width / ref.media.height);
+  renderCompare(); renderHint();
+}
+function closeCompare() {
+  if (!S.compare) return;
+  S.compare = null;
+  reference.close();
+  renderCompare(); renderHint();
+}
+function toggleCompare() { S.compare ? closeCompare() : openCompare(defaultReference()); }
+
+/** La référence est « avant » si elle est plus ancienne que la version ouverte. */
+function refIsBefore() { return S.versions.indexOf(S.versions.find((v) => v.id === S.compare.ref.id)) < S.versions.indexOf(S.versions.find((v) => v.id === S.version.id)); }
+
+function setCompareMode(mode) { S.cmpMode = mode; lsSet("lt:cmpMode", mode); renderCompare(); }
+function alternate() {
+  if (S.cmpMode !== "alterner") { S.cmpSide = "avant"; setCompareMode("alterner"); return; }
+  S.cmpSide = S.cmpSide === "avant" ? "apres" : "avant"; renderCompare();
+}
+
+function renderCompare() {
+  const c = S.compare, screen = $("#screen"), btn = $("#compareBtn");
+  btn.setAttribute("aria-pressed", String(Boolean(c)));
+  btn.title = c ? "Quitter la comparaison (C)" : "Comparer deux versions (C)";
+  $("#stage").classList.toggle("comparing", Boolean(c));
+  screen.dataset.mode = c ? S.cmpMode : "";
+  renderVerdict(); renderSpots();
+  if (!c) return;
+  const before = refIsBefore();
+  const shown = S.cmpSide === "avant" ? before : !before; // la référence est-elle affichée en mode « alterner » ?
+  for (const [pane, isRef] of [[$("#paneRef"), true], [$("#paneMain"), false]]) {
+    const first = isRef === before;
+    pane.style.order = first ? 1 : 2;
+    pane.classList.toggle("off", S.cmpMode === "alterner" && isRef !== shown);
+    pane.querySelector(".tag").textContent = first ? "Avant" : "Après";
+  }
+  document.querySelectorAll("#cmpMode button").forEach((b) => { const on = b.dataset.mode === S.cmpMode; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
+  document.querySelectorAll("#cmpSide button").forEach((b) => { const on = b.dataset.side === S.cmpSide; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
+  $("#cmpSide").classList.toggle("hidden", S.cmpMode !== "alterner");
+  $("#mainName").textContent = versionLabel(S.version); $("#mainName").title = S.version.file;
+  $("#cmpSelect").innerHTML = S.versions.filter((v) => usable(v) && v.id !== S.version.id).reverse()
+    .map((v) => `<option value="${esc(v.id)}" ${v.id === c.ref.id ? "selected" : ""}>${esc(versionLabel(v))}</option>`).join("");
+}
+
+/** Instant équivalent dans la référence. Un retour reporté sert de repère sûr autour de son passage. */
+function referenceTime(t) {
+  const c = S.compare, a = S.annotations.find((x) => x.id === S.selectedAnnId);
+  if (a?.versionId === S.version.id && !a.needsReposition) {
+    const twin = a.origin?.versionId === c.ref.id ? a.origin.annotationId : a.carriedTo?.find((x) => x.versionId === c.ref.id)?.annotationId;
+    const b = twin && S.annotations.find((x) => x.id === twin && !x.needsReposition);
+    const start = (x) => firstFrame(annStart(x), x.fps ?? fps());
+    const end = a.kind === "range" ? a.end : a.time;
+    if (b && t >= start(a) - 1 && t <= end + 1) return { t: Math.max(0, t + start(b) - start(a)), state: "cale", confidence: "exacte" };
+  }
+  return c.align(t);
+}
+
+function syncCompare(playing) {
+  const now = playing ? player.mediaTime : S.time;
+  const c = S.compare, m = referenceTime(now);
+  const waiting = m.state === "absent";
+  reference.sync(m.t, playing && !waiting, S.rate);
+  const shift = m.t - now, unsure = m.confidence === "incertaine";
+  const key = `${m.state}|${unsure}|${m.state === "cale" ? Math.round(shift * fps()) : ""}`;
+  if (key === c.key) return;
+  c.key = key;
+  $("#paneRef").classList.toggle("waiting", waiting);
+  const text = { modifie: "Durée de la scène modifiée", absent: "Passage absent de l'autre version", defaut: "Même instant" }[m.state]
+    ?? (Math.abs(shift) < 0.5 / fps() ? "Même instant" : `Même scène, ${shift > 0 ? "+" : "−"}${Math.abs(shift).toFixed(2).replace(".", ",")} s`);
+  const el = $("#cmpSync");
+  el.textContent = unsure ? `! Calage incertain · ${text.toLowerCase()}` : text;
+  el.classList.toggle("unsure", unsure);
+  el.title = unsure ? "Les scènes de ces versions ne sont pas connues avec certitude (code modifié après le rendu, ou aucune scène commune)."
+    : "Chaque scène commune est calée sur son début ; à l'intérieur, rien n'est corrigé.";
+}
+
+const annStart = (a) => (a.kind === "range" ? a.start : a.time);
+function toCheck() { return S.annotations.filter((a) => a.versionId === S.version?.id && a.status === "a_verifier").sort((a, b) => annStart(a) - annStart(b)); }
+
+/** Sous les deux images : le retour en cours de vérification et la décision. */
+function renderVerdict() {
+  const el = $("#verdict"), list = S.compare ? toCheck() : [];
+  const a = S.compare && S.annotations.find((x) => x.id === S.selectedAnnId && x.versionId === S.version?.id);
+  el.classList.toggle("hidden", !a && !list.length);
+  if (!a && !list.length) { el.innerHTML = ""; return; }
+  const others = list.filter((x) => x.id !== a?.id).length;
+  const nextBtn = others ? `<button class="btn small" data-act="next">${a ? "Suivant" : "Commencer"}</button>` : "";
+  if (!a) { el.innerHTML = `<div class="verdict-text">${list.length} retour(s) à vérifier sur cette version</div>${nextBtn}`; return; }
+  const st = STATUS_STYLE[a.status];
+  el.innerHTML = `<div class="verdict-text" title="${esc(a.comment)}"><span class="verdict-id">${a.id}</span> ${esc(a.comment)}
+      ${a.reply ? `<div class="ann-reply" title="${esc(a.reply.text)}"><b>Claude</b> ${esc(a.reply.text)}</div>` : ""}</div>
+    ${a.status === "a_verifier" ? `<button class="btn small" data-act="redo">À reprendre</button><button class="btn small primary" data-act="ok">Valider</button>`
+      : `<span class="verdict-status" style="color:${st.c}">${statusText(a.status)}</span>`}${nextBtn}`;
+}
+
+function nextToCheck() {
+  const list = toCheck(), cur = S.annotations.find((x) => x.id === S.selectedAnnId);
+  const next = list.find((x) => x.id !== cur?.id && cur && (annStart(x) > annStart(cur) || (annStart(x) === annStart(cur) && x.id > cur.id))) ?? list.find((x) => x.id !== cur?.id);
+  if (next) focusAnnotation(next.id, { scroll: !matchMedia("(max-width: 1080px)").matches });
+  return next;
+}
+
+async function onVerdict(act) {
+  if (act === "next") { nextToCheck(); return; }
+  const a = S.annotations.find((x) => x.id === S.selectedAnnId); if (!a) return;
+  if (act === "ok") {
+    if (!(await patchAnnotation(a.id, { status: "valide", needsReposition: false }))) return;
+    const undo = { action: "Annuler", onAction: () => patchAnnotation(a.id, { status: a.status, needsReposition: a.needsReposition }) };
+    toast(nextToCheck() ? `${a.id} validé` : `${a.id} validé. Tout est vérifié sur cette version.`, undo);
+  }
+  if (act === "redo") {
+    if (!(await patchAnnotation(a.id, { status: "a_traiter" }))) return;
+    toast(`${a.id} repassé « à traiter »`, { action: "Préciser", onAction: () => {
+      setFullscreen(false); setTab("retours"); S.statusFilter = "open"; S.selectedAnnId = a.id; renderAnnotations();
+      const li = document.querySelector(`.ann[data-id="${a.id}"]`);
+      if (li) { li.scrollIntoView({ block: "center" }); editComment(li, S.annotations.find((x) => x.id === a.id)); }
+    } });
+  }
+}
+
+// ====================================================================== endroit pointé dans l'image
+
+function setPointing(on) {
+  S.pointing = on && Boolean(S.version) && player.ready;
+  if (S.pointing && S.compare && S.cmpMode === "alterner") { S.cmpSide = refIsBefore() ? "apres" : "avant"; renderCompare(); } // on pointe sur la version ouverte
+  if (S.pointing && !player.paused) player.pause();
+  mainSpot.setDrawing(S.pointing);
+  renderSpotButton();
+}
+function renderSpotButton() {
+  const b = $("#spotBtn");
+  b.textContent = S.pointing ? "Cliquez ou tracez sur la vidéo" : S.spot ? `⌖ ${S.spot.w ? "Cadre" : "Point"} placé ✕` : "Pointer dans l'image";
+  b.title = S.pointing ? "Échap pour annuler" : S.spot ? "Retirer le repère" : "Cliquer un point ou tracer un cadre sur la vidéo (P)";
+  b.setAttribute("aria-pressed", String(S.pointing));
+}
+
+/** Repère du retour en cours de saisie, sinon celui du retour sélectionné quand la tête est sur son passage. */
+function renderSpots() {
+  const a = S.annotations.find((x) => x.id === S.selectedAnnId && x.versionId === S.version?.id);
+  const f = 1 / fps();
+  const near = a?.spot && (a.kind === "range" ? S.time >= a.start - f && S.time < a.end : Math.abs(S.time - a.time) < 0.75 * f);
+  const spot = S.spot ? (Math.abs(S.spot.t - S.time) < 0.75 * f || S.selection ? S.spot : null) : near ? a.spot : null;
+  mainSpot.show(spot);
+  refSpot.show(S.compare && !S.spot ? spot : null);
+  if (renderSpots.last !== S.spot) { renderSpots.last = S.spot; renderSpotButton(); }
+}
+
 // ====================================================================== export
 
-function claudeText() {
+/** Images annotées des endroits pointés ; sans elles, le texte garde les coordonnées. */
+async function capturesFor(anns) {
+  const ids = anns.filter((a) => a.spot && a.status === "a_traiter").map((a) => a.id);
+  if (!ids.length) return {};
+  return api.captures(S.project.id, ids).catch(() => ({}));
+}
+
+async function claudeText() {
   const v = S.version;
   const anns = S.annotations.filter((a) => a.versionId === v.id)
     .sort((a, b) => (a.kind === "range" ? a.start : a.time) - (b.kind === "range" ? b.start : b.time));
   const montages = v.kind === "cut" ? [v] : S.versions.filter((m) => m.kind === "cut" && m.derivedFrom === v.id && !m.missing);
-  return { text: buildClaudeText({ project: S.project, version: v, versions: S.versions, annotations: anns, draft: v.kind === "render" ? S.draft : null, montages }), count: anns.filter((a) => a.status === "a_traiter").length };
+  return { text: buildClaudeText({ project: S.project, version: v, versions: S.versions, annotations: anns, draft: v.kind === "render" ? S.draft : null, montages, captures: await capturesFor(anns), cli: S.appState.cli ?? null }), count: anns.filter((a) => a.status === "a_traiter").length };
 }
 
 async function copyForClaude() {
   if (!S.version) return;
-  const { text, count } = claudeText();
+  const { text, count } = await claudeText();
   const ok = await copyText(text);
   toast(ok ? `Copié pour Claude : ${count} demande(s) à traiter` : "Copie bloquée par le navigateur — texte affiché à la place", { action: "Voir le texte", onAction: () => showText(text) });
   if (!ok) showText(text);
@@ -807,6 +1024,13 @@ function bindUi() {
     S.rate = Number(b.dataset.rate); player.playbackRate = S.rate;
     document.querySelectorAll("#speeds button").forEach((x) => x.classList.toggle("on", x === b));
   };
+  $("#compareBtn").onclick = toggleCompare;
+  $("#cmpClose").onclick = closeCompare;
+  $("#cmpMode").onclick = (e) => { const b = e.target.closest("[data-mode]"); if (b) setCompareMode(b.dataset.mode); };
+  $("#cmpSide").onclick = (e) => { const b = e.target.closest("[data-side]"); if (b) { S.cmpSide = b.dataset.side; renderCompare(); } };
+  $("#cmpSelect").onchange = (e) => { openCompare(S.versions.find((v) => v.id === e.target.value)); e.target.blur(); };
+  $("#verdict").onclick = (e) => { const act = e.target.closest("[data-act]")?.dataset.act; if (act) onVerdict(act); };
+  $("#spotBtn").onclick = () => { if (S.spot) { S.spot = null; renderSpots(); } else setPointing(!S.pointing); };
   $("#fullscreenBtn").onclick = toggleFullscreen;
   document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) setFullscreen(false); });
   $("#loopBtn").onclick = () => { S.loop = !S.loop; $("#loopBtn").classList.toggle("on", S.loop); $("#loopBtn").setAttribute("aria-pressed", String(S.loop)); if (S.loop && !S.selection) toast("Boucle : sélectionnez une plage à lire en boucle."); };
@@ -876,7 +1100,12 @@ function onKey(e) {
   else if (k === "End") { e.preventDefault(); seek(lastFrameTime()); }
   else if (k === "i" || k === "I") setSelection({ start: S.time, end: Math.max(S.time + 1 / fps(), S.selection && S.selection.end > S.time ? S.selection.end : S.time + 1 / fps()) });
   else if (k === "o" || k === "O") { const s = S.selection?.start ?? 0; const end = S.time + 1 / fps(); if (end > s) setSelection({ start: s, end }); }
+  else if (k === "Escape" && S.pointing) setPointing(false);
   else if (k === "Escape" && S.fullscreen) setFullscreen(false);
+  else if (k === "Escape" && S.compare) closeCompare();
+  else if ((k === "c" || k === "C") && !mod) toggleCompare();
+  else if ((k === "a" || k === "A") && !mod && S.compare) alternate();
+  else if ((k === "p" || k === "P") && !mod) setPointing(!S.pointing);
   else if (k === "Escape") { setSelection(null); S.selectedCut = null; updateTimeline(); }
   else if (k === "ArrowUp" || k === "Enter" || k === "m" || k === "M") { e.preventDefault(); setFullscreen(false); setTab("retours"); if (!player.paused) player.pause(); $("#commentInput").focus(); }
   else if (k === "f" || k === "F") toggleFullscreen();
@@ -943,5 +1172,5 @@ function toast(msg, { error = false, action, onAction } = {}) {
 function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
 
-window.__loktake = { S, player, timeline, seek }; // utile au débogage et aux tests
+window.__loktake = { S, player, timeline, seek, reference }; // utile au débogage et aux tests
 init().catch((e) => { console.error(e); toast(e.message, { error: true }); });

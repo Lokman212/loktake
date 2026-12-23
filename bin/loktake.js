@@ -6,6 +6,9 @@ import os from "node:os";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createServer } from "../server/index.js";
+import { replyToAnnotations } from "../server/annotations.js";
+import { isProject } from "../server/projects.js";
+import { statusLabel } from "../shared/format.js";
 
 const args = process.argv.slice(2);
 const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : def; };
@@ -16,23 +19,30 @@ if (flag("--help") || flag("-h")) {
   console.log(`LokTake — atelier de revue des vidéos HyperFrames
 
 Usage : loktake [DOSSIER ...] [--port 8093] [--host 127.0.0.1] [--no-open] [--background]
+        loktake PROJET --repondre LT-001 "ce qui a changé" [--repondre LT-002 "…"]
 
   DOSSIER       un projet HyperFrames ou un dossier qui en contient (2 niveaux).
                 Par défaut : $LOKTAKE_ROOTS (séparés par « : ») ou le dossier courant.
   --background  ne bloque pas : démarre le serveur en arrière-plan s'il ne tourne pas
                 déjà, lui ajoute les dossiers donnés, puis affiche l'adresse à ouvrir
-                (celle du projet si DOSSIER est un projet) et rend la main.`);
+                (celle du projet si DOSSIER est un projet) et rend la main.
+  --repondre    enregistre la réponse de Claude à un retour, affichée dans la liste ;
+                le retour « à traiter » passe « à vérifier ». Répétable.`);
   process.exit(0);
 }
 const port = Number(opt("--port", env("PORT") || 8093));
 const host = opt("--host", "127.0.0.1");
 const noOpen = flag("--no-open") || env("NO_OPEN") === "1";
 const background = flag("--background");
+const replies = [];
+for (let i; (i = args.indexOf("--repondre")) >= 0;) { const [, id, text] = args.splice(i, 3); replies.push({ id, text }); }
 const roots = (args.length ? args : (env("ROOTS")?.split(":").filter(Boolean) ?? [process.cwd()]))
   .map((r) => path.resolve(r));
 const base = `http://${host === "0.0.0.0" ? "localhost" : host}:${port}`;
 
-if (background) {
+if (replies.length) {
+  await sendReplies();
+} else if (background) {
   await runBackground();
 } else {
   const server = createServer({ roots });
@@ -63,6 +73,22 @@ async function runBackground() {
   const url = project ? `${base}/#/p/${encodeURIComponent(project.id)}` : `${base}/`;
   console.log(url);
   if (!noOpen) openBrowser(url);
+}
+
+/** Par le serveur s'il tourne (la page se met à jour), sinon directement dans le fichier du projet. */
+async function sendReplies() {
+  const dir = roots[0];
+  if (roots.length !== 1 || !(await isProject(dir))) { console.error("Indiquez un seul dossier de projet HyperFrames avec --repondre."); process.exit(1); }
+  let res = null;
+  if (await ping()) {
+    const post = async (url, body) => { const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); return r.ok ? r.json() : null; };
+    const known = await post(`${base}/api/roots`, { path: dir }).catch(() => null);
+    const p = known?.projects.find((x) => x.path.normalize() === dir.normalize());
+    if (p) res = await post(`${base}/api/projects/${encodeURIComponent(p.id)}/replies`, { replies }).catch(() => null);
+  }
+  res ??= await replyToAnnotations({ path: dir }, replies);
+  for (const a of res.updated) console.log(`${a.id} : réponse enregistrée, ${statusLabel(a.status).toLowerCase()}`);
+  if (res.unknown.length) { console.error(`Sans effet (retour introuvable ou texte vide) : ${res.unknown.join(", ")}`); process.exit(1); }
 }
 
 async function ping() {

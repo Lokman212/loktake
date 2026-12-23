@@ -6,6 +6,11 @@
 
 const EPS = 1e-6;
 
+/** Première image d'un passage : l'image n montre l'état du film à n / fps, donc la première à partir de t. */
+export function firstFrame(t, fps) {
+  return Math.ceil(t * fps - 1e-3) / fps;
+}
+
 export function snap(t, fps) {
   return Math.round(t * fps) / fps;
 }
@@ -179,4 +184,72 @@ export function clipsAt(clips, a) {
   const e = a.kind === "range" ? a.end : a.time;
   return (clips ?? []).filter((c) =>
     a.kind === "range" ? c.start < e - EPS && c.end > s + EPS : c.start <= s + EPS && c.end > s + EPS);
+}
+
+/**
+ * Aligneur de deux versions, pour les lire côte à côte : (t dans `from`) -> instant équivalent dans `to`.
+ * Chaque scène présente dans les deux versions est calée sur son début ; on ne corrige rien à l'intérieur,
+ * pour que les changements de rythme restent visibles. Retourne { t, state, confidence } ; state vaut :
+ *  - "cale"    : la scène a la même durée dans les deux versions (elle peut être décalée) ;
+ *  - "modifie" : sa durée a changé ;
+ *  - "absent"  : `to` n'a plus rien à montrer ici (scène ajoutée, allongée ou coupée) ; t = image d'attente ;
+ *  - "defaut"  : aucune scène commune, même instant.
+ * Entre un montage et son rendu d'origine, la correspondance est exacte (liste des coupes).
+ */
+export function buildAligner(from, to) {
+  if (to.kind === "cut" && to.derivedFrom === from.id) {
+    const removed = to.edl?.removed ?? [];
+    return (t) => ({ t: baseToCut(t, removed).t, state: removedAt(t, removed) ? "absent" : "cale", confidence: "exacte" });
+  }
+  if (from.kind === "cut" && from.derivedFrom === to.id) {
+    const removed = from.edl?.removed ?? [];
+    return (t) => ({ t: cutToBase(t, removed), state: "cale", confidence: "exacte" });
+  }
+  const frame = 1 / (to.media?.fps ?? 30);
+  const ends = { from: from.media?.duration ?? Infinity, to: to.media?.duration ?? Infinity };
+  const marks = commonScenes(from, to);
+  if (!marks.length) return (t) => ({ t: Math.min(ends.to, t), state: "defaut", confidence: "incertaine" });
+  if (marks[0].from > EPS) marks.unshift({ from: 0, to: 0 });
+  const confidence = from.timeline?.confidence === "probable" && to.timeline?.confidence === "probable" ? "probable" : "incertaine";
+  return (t) => {
+    let i = marks.length - 1;
+    while (i > 0 && marks[i].from > t + EPS) i--;
+    const a = marks[i], b = marks[i + 1] ?? ends;
+    const equal = Math.abs((b.from - a.from) - (b.to - a.to)) < frame + 1e-3;
+    const at = a.to + Math.max(0, t - a.from), last = Math.max(a.to, b.to - frame);
+    if (at > last + frame / 2 && !equal) return { t: last, state: "absent", confidence };
+    return { t: at, state: equal ? "cale" : "modifie", confidence };
+  };
+}
+
+/** Débuts des scènes communes, dans l'ordre des deux films (une scène déplacée est ignorée). */
+function commonScenes(from, to) {
+  const other = new Map(sceneClips(to).map((c) => [c.id, c]));
+  const all = sceneClips(from).filter((c) => other.has(c.id))
+    .map((c) => ({ from: firstFrame(c.start, from.media?.fps ?? 30), to: firstFrame(other.get(c.id).start, to.media?.fps ?? 30) })).sort((a, b) => a.from - b.from || a.to - b.to);
+  // Plus longue suite croissante dans les deux films.
+  all.forEach((m, i) => {
+    m.n = 1; m.prev = null;
+    for (const p of all.slice(0, i)) if (p.from < m.from - EPS && p.to < m.to - EPS && p.n >= m.n) { m.n = p.n + 1; m.prev = p; }
+  });
+  const out = [];
+  for (let m = all.reduce((a, b) => (!a || b.n > a.n ? b : a), null); m; m = m.prev) out.unshift({ from: m.from, to: m.to });
+  return out;
+}
+
+/** Les scènes : la piste dont les clips se suivent sur tout le film (ni calques permanents, ni sous-titres). */
+function sceneClips(v) {
+  const film = v.media?.duration ?? 0;
+  const clips = (v.timeline?.clips ?? []).filter((c) => (c.depth ?? 0) === 0 && !["audio", "captions"].includes(c.trackKind));
+  const useful = clips.filter((c) => c.end - c.start < 0.8 * film); // le reste : fond, grain, habillage permanent
+  if (!useful.length) return clips;
+  let best = null;
+  for (const track of new Set(useful.map((c) => c.trackIndex))) {
+    const list = useful.filter((c) => c.trackIndex === track).sort((a, b) => a.start - b.start);
+    const covered = list.reduce((s, c) => s + c.end - c.start, 0) / (film || 1);
+    const linked = list.filter((c, i) => i && Math.abs(c.start - list[i - 1].end) < 0.1).length + 1;
+    const cand = { list, covered, score: Math.min(1, covered) * linked / list.length, mean: covered / list.length };
+    if (!best || cand.score > best.score + 0.1 || (cand.score > best.score - 0.1 && cand.mean > best.mean)) best = cand;
+  }
+  return best.covered > 0.7 ? best.list : useful; // scènes réparties sur plusieurs pistes : on les prend toutes
 }

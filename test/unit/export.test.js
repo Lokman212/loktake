@@ -39,3 +39,14 @@ test("analyse des effets d'une coupe : animation d'entrée et musique", () => {
   assert.match(txt, /fin de « intro »/);
   assert.match(txt, /music.*coupé en plein milieu/);
 });
+
+test("le texte donne l'endroit pointé en pixels, la capture et la commande de réponse", () => {
+  const v = { ...base, media: { ...base.media, width: 1080, height: 1920 } };
+  const a = [ann({ spot: { x: 0.1, y: 0.5, w: 0.5, h: 0.25, t: 1 } }), ann({ id: "LT-002", spot: { x: 0.5, y: 0.5 }, reply: { text: "Ralenti à 0,8 s" } })];
+  const t = buildClaudeText({ project: { name: "pub", path: "/p/L'été" }, version: v, versions: [v], annotations: a, captures: { "LT-001": "/c/LT-001.jpg" }, cli: "/l/loktake.js" });
+  assert.match(t, /cadre x 108, y 960, 540 × 480 px \(image de 1080 × 1920\) — capture annotée : `\/c\/LT-001\.jpg`/);
+  assert.match(t, /point x 540, y 960 px/);
+  assert.match(t, /ta réponse précédente était « Ralenti à 0,8 s »/);
+  assert.ok(t.includes(`node '/l/loktake.js' '/p/L'\\''été' \\\n  --repondre LT-001 "…" \\\n  --repondre LT-002 "…"`), t.slice(-300));
+  assert.doesNotMatch(buildClaudeText({ project, version: v, versions: [v], annotations: [ann({ status: "valide" })], cli: "/l" }), /repondre/);
+});

@@ -12,8 +12,10 @@ const kindLabel = (v) => (v.kind === "cut" ? "MP4 monté par LokTake" : "rendu H
  * @param {object[]} p.annotations    annotations à exporter (déjà filtrées)
  * @param {object|null} p.draft       brouillon de coupe en cours sur le rendu de base
  * @param {object[]} p.montages       versions montées (kind "cut") à signaler
+ * @param {Record<string,string>} p.captures  image de l'endroit pointé, par identifiant de retour
+ * @param {string|null} p.cli         chemin de bin/loktake.js, pour que Claude enregistre ses réponses
  */
-export function buildClaudeText({ project, version, versions = [], annotations, draft = null, montages = [] }) {
+export function buildClaudeText({ project, version, versions = [], annotations, draft = null, montages = [], captures = {}, cli = null }) {
   const fps = version.media?.fps ?? 30;
   const byId = new Map(versions.map((v) => [v.id, v]));
   const base = version.kind === "cut" ? byId.get(version.derivedFrom) : null;
@@ -42,7 +44,7 @@ export function buildClaudeText({ project, version, versions = [], annotations, 
   else {
     L.push("À appliquer dans le projet HyperFrames (`index.html`, `compositions/…`), puis relancer un rendu (`npx hyperframes render`).");
     L.push("");
-    todo.forEach((a, i) => L.push(...annotationBlock(a, i + 1, fps, version)));
+    todo.forEach((a, i) => L.push(...annotationBlock(a, i + 1, fps, version, captures[a.id])));
   }
 
   if (checking.length) {
@@ -83,10 +85,16 @@ export function buildClaudeText({ project, version, versions = [], annotations, 
 
   L.push("---");
   L.push("Merci de répondre en citant chaque identifiant (LT-…) avec la modification faite, puis de produire une nouvelle version du rendu.");
+  if (cli && todo.length) {
+    const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+    L.push("");
+    L.push("Une fois le rendu terminé, enregistre aussi tes réponses dans LokTake : une phrase par retour, sur ce qui a changé à l'image. Les retours passeront « à vérifier ».");
+    L.push("", "```bash", `node ${q(cli)} ${q(project.path)} \\`, todo.map((a) => `  --repondre ${a.id} "…"`).join(" \\\n"), "```");
+  }
   return L.join("\n");
 }
 
-function annotationBlock(a, n, fps, version) {
+function annotationBlock(a, n, fps, version, capture) {
   const out = [];
   let time = formatAnnotationTime(a, fps);
   if (version.kind === "cut") {
@@ -100,10 +108,20 @@ function annotationBlock(a, n, fps, version) {
   if (a.targets?.length) {
     out.push(`Scènes / éléments : ${a.targets.map((t) => `\`${t.id}\`${t.sourceFile ? ` (${t.sourceFile})` : ""}`).join(", ")}`);
   }
+  if (a.spot) out.push(`Endroit dans l'image : ${spotLabel(a.spot, version.media)}${capture ? ` — capture annotée : \`${capture}\`` : ""}`);
   for (const line of (a.comment || "").trim().split("\n")) out.push(`> ${line}`);
+  if (a.reply) out.push(`Retour repris : ta réponse précédente était « ${oneLine(a.reply.text)} », le résultat ne convient pas encore.`);
   if (a.needsReposition) out.push(`⚠️ Position à confirmer : ${a.mapping?.reason ?? "correspondance incertaine"}`);
   out.push("");
   return out;
+}
+
+/** « cadre x 120, y 300, 400 × 220 px (sur 1080 × 1920) » : mêmes unités que la composition. */
+function spotLabel(s, media) {
+  const W = media?.width ?? 100, H = media?.height ?? 100;
+  const px = (v, size) => Math.round(v * size);
+  const where = s.w ? `cadre x ${px(s.x, W)}, y ${px(s.y, H)}, ${px(s.w, W)} × ${px(s.h, H)} px` : `point x ${px(s.x, W)}, y ${px(s.y, H)} px`;
+  return `${where} (image de ${W} × ${H})`;
 }
 
 function scenesTouched(baseVersion, r) {

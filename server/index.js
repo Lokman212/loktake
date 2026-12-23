@@ -4,11 +4,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { discoverProjects, readRegistry, scanVersions, refreshTimeline, removeVersion, MONTAGE_DIR } from "./projects.js";
-import { listAnnotations, createAnnotation, updateAnnotation, deleteAnnotation, restoreAnnotation, carryAnnotations, httpError } from "./annotations.js";
+import { listAnnotations, createAnnotation, updateAnnotation, deleteAnnotation, restoreAnnotation, carryAnnotations, replyToAnnotations, httpError } from "./annotations.js";
 import { readDraft, applyDraftOp, renderMontage, deleteMontageFiles, analyseImpacts } from "./cuts.js";
-import { computePeaks, makeFilmstrip, serveFileRange } from "./media.js";
+import { captureSpot, computePeaks, makeFilmstrip, serveFileRange } from "./media.js";
 import { loktakePath, readJson, writeJson } from "./store.js";
 import { hyperframesVersion } from "./hf.js";
 import { normalizeEdl } from "../shared/timemap.js";
@@ -51,7 +52,8 @@ export function createServer({ roots }) {
 
   // ------------------------------------------------------------ projets & versions
   route("GET", "/api/state", async () => ({
-    roots, hyperframesVersion: hyperframesVersion(), app: "LokTake 0.2.0",
+    roots, hyperframesVersion: hyperframesVersion(), app: "LokTake 0.3.0",
+    api: 2, cli: path.join(ROOT, "bin", "loktake.js"),
     projects: await Promise.all((await refreshProjects()).map(async (p) => {
       const reg = await readRegistry(p.path);
       return { ...p, versionsKnown: reg.versions.filter((v) => !v.missing).length };
@@ -168,6 +170,31 @@ export function createServer({ roots }) {
   });
 
   route("POST", "/api/projects/:pid/annotations/restore", async ({ pid }, body) => restoreAnnotation(getProject(pid), body));
+
+  // Réponses de Claude aux retours (commande `loktake --repondre`).
+  route("POST", "/api/projects/:pid/replies", async ({ pid }, body) => replyToAnnotations(getProject(pid), body.replies));
+
+  // Captures des endroits pointés, pour le texte copié vers Claude. Le nom dépend du contenu :
+  // une capture déjà faite est réutilisée, un retour déplacé en produit une nouvelle.
+  route("POST", "/api/projects/:pid/captures", async ({ pid }, body) => {
+    const project = getProject(pid);
+    const ids = new Set(body.ids ?? []);
+    const out = {};
+    for (const a of (await listAnnotations(project)).filter((x) => ids.has(x.id) && x.spot)) {
+      const v = await getVersion(project, a.versionId);
+      const t = a.spot.t ?? a.time ?? a.start;
+      const key = createHash("sha1").update(JSON.stringify([v.fingerprint.hash, t, a.spot])).digest("hex").slice(0, 8);
+      const file = loktakePath(project.path, "cache", "captures", `${a.id}-${key}.jpg`);
+      try {
+        if (!(await fs.stat(file).catch(() => null))) {
+          if (v.missing) continue;
+          await captureSpot(safeJoin(project.path, v.file), v.media, t, a.spot, file);
+        }
+        out[a.id] = file;
+      } catch (e) { console.warn(`[loktake] capture de ${a.id} impossible : ${e.message}`); }
+    }
+    return out;
+  });
 
   route("PATCH", "/api/projects/:pid/annotations/:aid", async ({ pid, aid }, body) => updateAnnotation(getProject(pid), aid, body));
 

@@ -48,8 +48,24 @@ function clean(input, base = {}) {
       id: String(t.id), sourceFile: t.sourceFile ?? null, trackKind: t.trackKind ?? null, auto: Boolean(t.auto),
     }));
   }
+  if (input.spot !== undefined) {
+    if (input.spot === null) delete a.spot; else a.spot = cleanSpot(input.spot);
+  }
   if (input.needsReposition !== undefined) a.needsReposition = Boolean(input.needsReposition);
   return a;
+}
+
+/**
+ * Endroit pointé dans l'image, en fractions de sa largeur et de sa hauteur (indépendant de la définition) :
+ * un point { x, y } ou un cadre { x, y, w, h }, plus l'instant `t` de l'image montrée.
+ */
+function cleanSpot(s) {
+  const n = (v) => Math.round(Math.min(1, Math.max(0, Number(v))) * 1e4) / 1e4;
+  const spot = { x: n(s.x), y: n(s.y) };
+  if (s.w || s.h) Object.assign(spot, { w: n(Math.min(s.w, 1 - spot.x)), h: n(Math.min(s.h, 1 - spot.y)) });
+  if (s.t !== undefined) spot.t = Math.max(0, Number(s.t));
+  if (!Object.values(spot).every(Number.isFinite)) throw httpError(400, "endroit de l'image invalide");
+  return spot;
 }
 
 export async function createAnnotation(project, version, input) {
@@ -96,6 +112,28 @@ export async function deleteAnnotation(project, id) {
   });
 }
 
+/**
+ * Réponses de Claude : une phrase par retour, disant ce qui a changé. Un retour « à traiter » passe
+ * « à vérifier » ; un retour déjà validé le reste. Retourne { updated, unknown }.
+ */
+export async function replyToAnnotations(project, replies) {
+  if (!Array.isArray(replies) || !replies.length) throw httpError(400, "aucune réponse");
+  return updateJson(FILE(project.path), EMPTY, (data) => {
+    const now = new Date().toISOString();
+    const updated = [], unknown = [];
+    for (const r of replies) {
+      const id = String(r?.id ?? "").trim().toUpperCase();
+      const text = String(r?.text ?? "").trim().slice(0, 4000);
+      const i = data.annotations.findIndex((a) => a.id === id);
+      if (i < 0 || !text) { unknown.push(id); continue; }
+      const a = data.annotations[i];
+      data.annotations[i] = order({ ...a, reply: { text, at: now }, status: a.status === "a_traiter" ? "a_verifier" : a.status, updatedAt: now });
+      updated.push(data.annotations[i]);
+    }
+    return { updated, unknown };
+  });
+}
+
 /** Restaure une annotation supprimée (annulation), avec son identifiant d'origine. */
 export async function restoreAnnotation(project, a) {
   return updateJson(FILE(project.path), EMPTY, (data) => {
@@ -133,6 +171,8 @@ export async function carryAnnotations(project, from, to, { ids = null, promote 
         comment: a.comment,
         status: promote && a.status === "a_traiter" ? "a_verifier" : a.status,
         targets: a.targets ?? [],
+        ...(a.spot ? { spot: moveSpot(a, m) } : {}),
+        ...(a.reply ? { reply: a.reply } : {}),
         needsReposition: m.confidence !== "exacte",
         origin: { annotationId: a.id, versionId: from.id, versionFile: from.file },
         mapping: { confidence: m.confidence, reason: m.reason, via: viaCut ? "coupe" : "nouveau-rendu" },
@@ -146,6 +186,14 @@ export async function carryAnnotations(project, from, to, { ids = null, promote 
   });
 }
 
+/** L'endroit pointé suit le retour : même place dans l'image, instant décalé d'autant. */
+function moveSpot(a, m) {
+  if (a.spot.t === undefined) return a.spot;
+  const from = a.kind === "range" ? a.start : a.time, to = m.kind === "range" ? m.start : m.time;
+  const t = Math.max(to, a.spot.t + to - from);
+  return { ...a.spot, t: m.kind === "range" ? Math.min(t, m.end) : to };
+}
+
 function timelineInfo(v) {
   return {
     clips: (v.timeline?.clips ?? []).filter((c) => c.depth === 0),
@@ -157,7 +205,7 @@ function timelineInfo(v) {
 // Ordre de clés stable pour un JSON lisible.
 function order(a) {
   const keys = ["id", "projectId", "versionId", "versionFile", "fps", "kind", "time", "start", "end", "comment", "status",
-    "targets", "needsReposition", "origin", "mapping", "carriedTo", "createdAt", "updatedAt"];
+    "reply", "spot", "targets", "needsReposition", "origin", "mapping", "carriedTo", "createdAt", "updatedAt"];
   const o = {};
   for (const k of keys) if (a[k] !== undefined) o[k] = a[k];
   for (const k of Object.keys(a)) if (!(k in o)) o[k] = a[k];

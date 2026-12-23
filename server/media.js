@@ -131,6 +131,22 @@ export async function frameStrip(file, indices, outFile, height = 135) {
     "-fps_mode", "passthrough", "-frames:v", "1", "-q:v", "4", outFile], { timeout: 120000 });
 }
 
+/** Image de l'instant t avec l'endroit pointé encadré (point ou cadre, en fractions de l'image). */
+export async function captureSpot(file, media, t, spot, outFile) {
+  const { width: W, height: H, fps } = media;
+  const line = Math.max(3, Math.round(W / 300));
+  const px = (v, size) => Math.round(v * size);
+  const side = Math.round(Math.min(W, H) * 0.09); // un point est montré par un petit carré centré
+  const box = spot.w ? [px(spot.x, W), px(spot.y, H), px(spot.w, W), px(spot.h, H)]
+    : [px(spot.x, W) - side / 2, px(spot.y, H) - side / 2, side, side].map(Math.round);
+  const draw = ([x, y, w, h], color, th) => `drawbox=x=${x}:y=${y}:w=${w}:h=${h}:color=${color}:t=${th}`;
+  const outer = [box[0] - line, box[1] - line, box[2] + 2 * line, box[3] + 2 * line];
+  const frame = Math.floor(t * fps + 1e-6);
+  await fsp.mkdir(path.dirname(outFile), { recursive: true });
+  await run(FFMPEG, ["-v", "error", "-y", "-ss", Math.max(0, (frame - 0.5) / fps).toFixed(5), "-i", file, "-frames:v", "1",
+    "-vf", `${draw(outer, "white", line)},${draw(box, "0xFF2D78", line)}`, "-q:v", "3", "-update", "1", outFile], { timeout: 20000 });
+}
+
 /** Sert un fichier avec prise en charge des requêtes Range (indispensable au déplacement dans la vidéo). */
 export async function serveFileRange(req, res, file, type) {
   const stat = await fsp.stat(file);

@@ -15,4 +15,5 @@ applique les demandes de la section « Demandes de modification du code source �
 HyperFrames, sans toucher aux sections marquées « ne pas modifier ». Les « Coupes faites sur le MP4
 uniquement » n'ont pas modifié le code : reporte-les dans le code seulement si je le demande. Réponds
 en citant chaque identifiant LT-…, puis relance un rendu sous un nouveau nom de fichier
-(v02, v03…) pour que les versions restent comparables.
+(v02, v03…) pour que les versions restent comparables. Une fois le rendu terminé, lance la commande
+`--repondre` donnée à la fin du texte, avec une phrase par retour sur ce qui a changé à l'image.

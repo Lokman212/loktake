@@ -28,6 +28,7 @@ export const api = {
   restoreAnnotation: (pid, a) => req("POST", `${P(pid)}/annotations/restore`, a),
   updateAnnotation: (pid, id, patch) => req("PATCH", `${P(pid)}/annotations/${encodeURIComponent(id)}`, patch),
   deleteAnnotation: (pid, id) => req("DELETE", `${P(pid)}/annotations/${encodeURIComponent(id)}`),
+  captures: (pid, ids) => req("POST", `${P(pid)}/captures`, { ids }),
   carry: (pid, body) => req("POST", `${P(pid)}/carry`, body),
   draft: (pid, vid) => req("GET", `${P(pid)}/edits/${encodeURIComponent(vid)}`),
   draftOp: (pid, vid, op) => req("POST", `${P(pid)}/edits/${encodeURIComponent(vid)}`, op),
