@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { spawn } from "node:child_process";
 import { discoverProjects, readRegistry, scanVersions, refreshTimeline, removeVersion, MONTAGE_DIR } from "./projects.js";
 import { listAnnotations, createAnnotation, updateAnnotation, deleteAnnotation, restoreAnnotation, carryAnnotations, httpError } from "./annotations.js";
 import { readDraft, applyDraftOp, renderMontage, deleteMontageFiles, analyseImpacts } from "./cuts.js";
@@ -19,6 +20,12 @@ const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; cha
   ".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".ttf": "font/ttf" };
 // Polices de la charte LokTake (DejaVu Sans / DejaVu Sans Mono), servies localement.
 const FONTS = new Set(["DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf"]);
+
+// Son par le Mac : ffplay (Homebrew), avance de démarrage pour rester calé sur l'image.
+const FFPLAY = process.env.LOKTAKE_FFPLAY || "ffplay";
+const SON_AVANCE = 0.12;
+const son = { child: null, stop() { if (this.child) { try { this.child.kill("SIGKILL"); } catch {} this.child = null; } } };
+for (const sig of ["exit", "SIGINT", "SIGTERM"]) process.on(sig, () => { son.stop(); if (sig !== "exit") process.exit(0); });
 
 export function createServer({ roots }) {
   let projects = [];
@@ -100,6 +107,24 @@ export function createServer({ roots }) {
     const abs = safeJoin(project.path, v.file);
     await serveFileRange(req, res, abs, MIME[path.extname(abs).toLowerCase()] ?? "video/mp4");
     return NO_BODY;
+  });
+
+  // Son joué par le Mac (ffplay) quand la page ne peut pas en sortir (volet navigateur de l'app Claude, son coupé).
+  // Un seul son à la fois pour tout le serveur. { action: "play", t, rate } ou { action: "stop" }.
+  route("POST", "/api/projects/:pid/versions/:vid/son", async ({ pid, vid }, body) => {
+    son.stop();
+    if (body?.action !== "play") return { ok: true, son: "arrêté" };
+    const project = getProject(pid);
+    const v = await getVersion(project, vid);
+    const abs = safeJoin(project.path, v.file);
+    const rate = Math.min(2, Math.max(0.5, Number(body.rate) || 1));
+    const t = Math.max(0, (Number(body.t) || 0) + SON_AVANCE * rate);
+    const args = ["-nodisp", "-autoexit", "-loglevel", "quiet", "-ss", t.toFixed(3)];
+    if (Math.abs(rate - 1) > 1e-3) args.push("-af", `atempo=${rate}`);
+    args.push("-i", abs);
+    son.child = spawn(FFPLAY, args, { stdio: "ignore" });
+    son.child.on("error", (e) => console.error("LokTake : son par le Mac impossible (" + FFPLAY + ") : " + e.message));
+    return { ok: true, son: "lecture", t };
   });
 
   route("GET", "/api/projects/:pid/versions/:vid/peaks", async ({ pid, vid }) => {

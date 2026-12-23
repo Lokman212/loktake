@@ -262,3 +262,11 @@ projet témoin est généré. `--shots DOSSIER` enregistre des captures.
   pour un long film), puis mises en cache.
 - Les cibles (scènes) d'une annotation existante ne se modifient qu'en la replaçant au curseur.
 - Application mono-utilisateur, sans authentification, écoute sur `127.0.0.1` uniquement.
+
+## Son dans le volet navigateur de l'app Claude
+
+Le volet navigateur de l'app Claude coupe le son des pages. Quand LokTake s'y ouvre (user agent `Claude/…`),
+la vidéo de la page est muette et **le son est joué par le Mac** : le serveur lance `ffplay` (Homebrew) à
+l'instant de la tête de lecture, et le relance à chaque saut ou changement de vitesse (`atempo`) ; pause, fin
+de vidéo ou fermeture de la page l'arrêtent. Route : `POST /api/projects/:pid/versions/:vid/son`.
+Forcer un mode : `localStorage.setItem("loktake.son", "mac" | "page")`. Autre lecteur : `LOKTAKE_FFPLAY`.

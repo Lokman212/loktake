@@ -8,6 +8,13 @@ export class Player extends EventTarget {
     this.el = null;
     this.kind = null; // "hyperframes" | "native"
     this._rate = 1;
+    // Son par le Mac : le volet navigateur de l'app Claude coupe le son des pages. Dans ce volet (ou si
+    // localStorage « loktake.son » = « mac »), la vidéo est muette et le son est joué par le serveur local
+    // (ffplay), calé sur lecture / pause / saut / vitesse. « page » force le son de la page.
+    const pref = (() => { try { return localStorage.getItem("loktake.son"); } catch { return null; } })();
+    this.sonMac = pref === "mac" || (pref !== "page" && /\bClaude\//.test(navigator.userAgent));
+    this._sonUrl = null; this._sonTimer = null;
+    if (this.sonMac) window.addEventListener("pagehide", () => this._sonStop(true));
   }
 
   async load(url, { width, height } = {}) {
@@ -34,6 +41,7 @@ export class Player extends EventTarget {
       }, "native");
     }
     if (!ok) throw new Error("La vidéo ne peut pas être lue par le navigateur.");
+    if (this.sonMac) { this._sonUrl = url.replace(/\/media(\?.*)?$/, "/son"); this.el.muted = true; }
     this._loaded = true;
     this.playbackRate = this._rate;
     return this;
@@ -57,10 +65,11 @@ export class Player extends EventTarget {
       el.addEventListener("error", onErr);
       const timer = setTimeout(() => done(kind === "native" ? el.readyState >= 2 : el.ready), 10000);
       for (const e of ["play", "pause", "ended"]) el.addEventListener(e, () => this.dispatchEvent(new Event(e)));
+      if (this.sonMac) { el.addEventListener("play", () => this._sonSync()); el.addEventListener("pause", () => this._sonStop()); el.addEventListener("ended", () => this._sonStop()); }
     });
   }
 
-  destroy() { this._loaded = false; if (this.el) { try { this.el.pause(); } catch {} this.el.remove(); this.el = null; } }
+  destroy() { this._sonStop(); this._sonUrl = null; this._loaded = false; if (this.el) { try { this.el.pause(); } catch {} this.el.remove(); this.el = null; } }
 
   get ready() { return Boolean(this.el) && this._loaded; }
   get paused() { return this.el ? this.el.paused : true; }
@@ -74,9 +83,27 @@ export class Player extends EventTarget {
     const playing = !this.el.paused;
     if (this.kind === "hyperframes") this.el.seek(t); else this.el.currentTime = t;
     if (keepPlaying && playing && this.el.paused) this.play();
+    if (!this.el.paused) this._sonSync();
   }
   get playbackRate() { return this._rate; }
-  set playbackRate(r) { this._rate = r; if (this.el) this.el.playbackRate = r; }
+  set playbackRate(r) { this._rate = r; if (this.el) this.el.playbackRate = r; if (this.el && !this.el.paused) this._sonSync(); }
+
+  // ---- son par le Mac (voir le constructeur)
+  _sonSync() {
+    if (!this.sonMac || !this._sonUrl) return;
+    clearTimeout(this._sonTimer); // regroupe les rafales (play + seek)
+    this._sonTimer = setTimeout(() => {
+      if (!this.el || this.el.paused) return;
+      fetch(this._sonUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "play", t: this.el.currentTime, rate: this._rate }) }).catch(() => {});
+    }, 60);
+  }
+  _sonStop(beacon = false) {
+    if (!this.sonMac || !this._sonUrl) return;
+    clearTimeout(this._sonTimer);
+    const body = JSON.stringify({ action: "stop" });
+    if (beacon && navigator.sendBeacon) navigator.sendBeacon(this._sonUrl, new Blob([body], { type: "application/json" }));
+    else fetch(this._sonUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body }).catch(() => {});
+  }
 }
 
 function waitDefined(name, ms) {
